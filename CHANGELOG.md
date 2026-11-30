@@ -33,7 +33,27 @@ and footnotes (#80), definition lists (#82), raw blocks named by their
 format (#84), and table captions (#86), cut as **v0.10.0**. After it,
 raw HTML blocks (#89), ESLint 10 with CI (#91), attribute-only divs
 named by their first key (#93), setext headings (#95), and simple and
-multiline tables (#96), cut as **v0.11.0**.
+multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
+list markers.
+
+## Unreleased — qmd: fancy list markers
+
+- Pandoc's other ordered-list markers — letters (`a.`, `B)`), roman
+  numerals (`iv.`), parentheses (`(1)`, `(a)`), `#.` and example lists
+  (`(@)`, `(@label)`) — came out as text, so their items and the blocks
+  under them dropped out of the outline. They now open `ol ~ li ~ … ~ ~`
+  like `1.`.
+- Only after a blank line or inside a list, so `a) …` in the middle of a
+  paragraph stays text; a capital with a period needs two spaces
+  (`B.  item`), so `B. Smith wrote` stays text; a marker needs text after
+  it.
+- A change of style — enumerator kind or delimiter — starts a new list,
+  as in Pandoc and CommonMark. A lone `i`/`v`/`x`/`c`/… is read from its
+  list: roman under `i.`, a letter under `a.`. **Setback, corrected:**
+  `1.` followed by `2)` used to continue one list, and a test said so; it
+  is two lists now.
+- `samples/sample.qmd` gains a lettered list with a roman one nested.
+  The 23 real pages have none: their outlines are unchanged.
 
 ## v0.11.0 · 2026-11-24
 

@@ -27,7 +27,8 @@ grammared into an AST.
   (`:::`), code cells, code blocks and raw `{=html}` blocks (raw bodies;
   `raw.html`), HTML blocks (`<div>` … `</div>` as `div { … }`, Markdown
   inside), shortcodes
-  (`{{< … >}}`), lists (`ul`/`ol`/`li`, ended by `~`), definition lists
+  (`{{< … >}}`), lists (`ul`/`ol`/`li`, ended by `~`; Pandoc's `a.`,
+  `iv.`, `(1)`, `#.` and `(@)` markers too), definition lists
   (`dl`/`dt`/`dd`), block quotes
   (`blockquote ~`), footnotes (`fn.id ~`), indented code (`code ~`), pipe,
   grid, simple and multiline tables (a `[]` layout: `[` rows `[` cells `]` `]`, then

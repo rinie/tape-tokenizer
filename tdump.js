@@ -66,7 +66,8 @@ OPTIONS
                    for ::: {layout-ncol=2}, cell.r { … },
                    raw.html { … } for a {=html} block, div { … } for an
                    HTML <div> block,
-                   ul ~ li ~ … ~ ~, dl ~ dt ~ … ~ dd ~ … ~ ~,
+                   ul ~ li ~ … ~ ~, ol ~ … ~ also for a. iv. (1) #. (@),
+                   dl ~ dt ~ … ~ dd ~ … ~ ~,
                    blockquote ~ … ~, fn.id ~ … ~,
                    code ~ … ~ for indented code), pipe, grid, simple and
                    multiline tables as

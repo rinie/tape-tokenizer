@@ -883,6 +883,10 @@ class UniLexer {
   //                  continuation line (no blank before) stays in the item.
   //                  Blocks inside an item are measured from its content
   //                  column (a fence indented under '- ' is a fence).
+  //                  Pandoc's fancy markers open ol too: 'a.' 'B)' 'iv.'
+  //                  '(1)' '#.' and example lists '(@)' — after a blank line
+  //                  or inside a list; a capital with a period ('B.  x')
+  //                  needs two spaces, so 'B. Smith' stays text
   //   pipe tables    a '|' line over a '|---|:--:|' delimiter row, then '|'
   //                  rows: the table is '[' rows ']', a row '[' cells ']' —
   //                  ZERO-WIDTH brackets (rows are line-delimited, like the
@@ -899,8 +903,7 @@ class UniLexer {
   //   grid tables, simple and multiline (dash) tables, table captions,
   //   raw {=format} blocks — see below)
   //
-  // Not handled (text): fancy list
-  // markers (a. i. #.), block content inside grid-table cells.
+  // Not handled (text): block content inside grid-table cells.
   tokenizeQmd(src) {
     const tp = this._tape();
     const { emit, link } = tp;
@@ -1006,12 +1009,43 @@ class UniLexer {
           if (col >= top.contentCol || lazy) return;           // its content / a lazy line
           closeTop(off, TAG_IMPLIED);
         } else if (top.kind === 'list') {
-          if (mk && mk.type === top.name && col >= top.markerCol) return;   // a sibling item
+          if (mk && mk.type === top.name && mk.style === top.style && col >= top.markerCol) return;   // a sibling item
           closeTop(off, TAG_IMPLIED);
         } else return;                                         // lists never end a div/section
       }
     };
     const LIST_MARKER = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+    // Pandoc's fancy_lists and example_lists: letters, roman numerals, '#'
+    // and '@label' enumerators, as 'x.', 'x)' or '(x)'; text must follow
+    const ENUM = '(?:\\d{1,9}|#|@[\\w-]*|[a-zA-Z]|[ivxlcdm]{1,8}|[IVXLCDM]{1,8})';
+    const FANCY_MARKER = new RegExp(`^(\\(${ENUM}\\)|${ENUM}[.)])([ \\t]+)(?=\\S)`);
+    const fancyMarker = (content) => {
+      const m = FANCY_MARKER.exec(content);
+      if (!m || LIST_MARKER.test(content)) return null;          // 1. / 1) are plain ol
+      if (/^[A-Z]+\.$/.test(m[1]) && !(m[2].length >= 2 || m[2].includes('\t'))) return null;
+      return m;
+    };
+    // an ol marker's style — enumerator kind and delimiter, '1.' 'a)' 'i()'
+    // — a change of style starts a new list (Pandoc). A lone i/v/x/l/c/d/m
+    // is roman under a roman list, a letter under a letter list; with none
+    // open, 'i' is roman and the rest letters.
+    const olStyle = (marker, col) => {
+      const delim = marker[0] === '(' ? '()' : marker.slice(-1);
+      const e = marker.replace(/^\(|[.)]$/g, '');
+      // the list this marker could continue: none if it nests in an item
+      let open = '';
+      for (let s = stack.length - 1; s >= 0; s--) {
+        if (stack[s].kind === 'item' && stack[s].contentCol <= col) break;
+        if (stack[s].kind === 'list' && stack[s].markerCol <= col) { open = stack[s].style || ''; break; }
+      }
+      let k;
+      if (/^\d+$/.test(e)) k = '1';
+      else if (e === '#' || e[0] === '@') k = e[0];
+      else if (/^[ivxlcdm]+$/.test(e) && (e.length > 1 || open[0] === 'i' || (e === 'i' && open[0] !== 'a'))) k = 'i';
+      else if (/^[IVXLCDM]+$/.test(e) && (e.length > 1 || open[0] === 'I' || (e === 'I' && open[0] !== 'A'))) k = 'I';
+      else k = e === e.toLowerCase() ? 'a' : 'A';
+      return k + delim;
+    };
     const THEMATIC = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
     const TABLE_DELIM = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
     // pipe positions in [a,b): not escaped, not inside `code`
@@ -1347,8 +1381,11 @@ class UniLexer {
 
       // what this line is decides which lists it ends (a lazy text line
       // continues the item's paragraph)
-      const mk0 = small && !THEMATIC.test(content) && LIST_MARKER.exec(content);
-      const mk = mk0 ? { m: mk0, type: /\d/.test(mk0[1]) ? 'ol' : 'ul' } : null;
+      // a fancy marker only after a blank line or inside a list (Pandoc:
+      // 'a) foo' in the middle of a paragraph is text)
+      const mk0 = small && !THEMATIC.test(content) && (LIST_MARKER.exec(content) ||
+        ((prevBlank || stack.some((e) => e.kind === 'item' || e.kind === 'list')) && fancyMarker(content)));
+      const mk = mk0 ? (/^[-*+]$/.test(mk0[1]) ? { m: mk0, type: 'ul' } : { m: mk0, type: 'ol', style: olStyle(mk0[1], col) }) : null;
       const nextLine = next < len ? src.slice(next, lineAt(next).ce).trim() : '';
       const tableHead = small && !mk && content.includes('|') && nextLine.includes('|') && TABLE_DELIM.test(nextLine);
       const gridHead = small && !mk && GRID_SEP.test(content) && /^[|+]/.test(nextLine);
@@ -1539,7 +1576,7 @@ class UniLexer {
         const top = stack[stack.length - 1];
         if (!top || top.kind !== 'list') {
           const idx = emit(0x7B, KLASS.TAG, mk.type, cs, depth);  // zero-width: the li follows
-          stack.push({ idx, name: mk.type, kind: 'list', markerCol: col });
+          stack.push({ idx, name: mk.type, kind: 'list', markerCol: col, style: mk.style });
           depth++;
         }
         const marker = mk.m[1].length;
