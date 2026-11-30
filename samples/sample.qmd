@@ -11,7 +11,8 @@ execute:
      cells and plain code blocks whose bodies hold fence- and shortcode-looking
      text, a raw {=html} block, an HTML <details> block holding Markdown,
      inline shortcodes, pipe, grid and simple tables (one captioned), a nested
-     list, a block quote holding a list, a definition list and a footnote
+     list, a lettered list with a roman one nested, a block quote holding a
+     list, a definition list and a footnote
      with indented code. One seam is deliberate: a stray ':::' after the
      summary div, closing nothing. -->
 
@@ -104,6 +105,11 @@ open
 
 closed
 :   Paid in full and booked.
+
+a. export the ledger
+b. run the report
+   i.  check the totals
+   ii. render
 
 +--------+----------------------+
 | Status | Meaning              |

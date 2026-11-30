@@ -329,9 +329,11 @@ test('qmd: lists — siblings, nesting at the content column, ends with ~', () =
   assert.deepEqual(qmdTags('- a\n- b\n  - c\n  - d\n- e\n\ntext\n').out,
     ['{ ul', '{ li', '~ li', '{ li', '{ ul', '{ li', '~ li', '{ li', '~ li', '~ ul', '~ li', '{ li', '~ li', '~ ul']);
   // a lazy line stays in the item, an indented paragraph after a blank too;
-  // 1. and 2) are one ordered list, a bullet starts another list
-  assert.deepEqual(qmdTags('1. a\nlazy\n2) b\n\n   more\n- c\n').out,
+  // a bullet starts another list
+  assert.deepEqual(qmdTags('1. a\nlazy\n2. b\n\n   more\n- c\n').out,
     ['{ ol', '{ li', '~ li', '{ li', '~ li', '~ ol', '{ ul', '{ li', '~ li', '~ ul']);
+  // so does a change of delimiter, 1. to 2) (CommonMark, Pandoc)
+  assert.deepEqual(qmdTags('1. a\n2) b\n').out, ['{ ol', '{ li', '~ li', '~ ol', '{ ol', '{ li', '~ li', '~ ol']);
   // blocks inside an item are measured from its content column
   assert.deepEqual(qmdTags('1.  x\n\n    ```\n    a\n    ```\n').out,
     ['{ ol', '{ li', '{ code', '} code', '~ li', '~ ol']);
@@ -409,6 +411,18 @@ test('qmd: setext headings — === is h1, --- is h2, sections like ATX', () => {
   assert.ok(!view('- a\n---\n').some((x) => /h\d/.test(x)));
   const t = new UniLexer().tokenizeQmd('A\n===\nB\n---\n');
   assert.equal(t.reconstruct(), 'A\n===\nB\n---\n');
+});
+
+test('qmd: fancy list markers — letters, roman, (n), #., (@) open ol; a style change starts a new one', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // a. list with a nested roman one, its sibling continues after it
+  assert.equal(view('a. one\nb. two\n   i.  x\n   ii. y\nc. three\n'),
+    'ol ~ li ~ "one" ~ li ~ "two" ol ~ li ~ "x" ~ li ~ "y" ~ ~ ~ li ~ "three" ~ ~');
+  // each style its own list: (1), #., (@label), B. with two spaces
+  assert.equal(view('(1) p\n(2) q\n\n#. h\n\n(@ex) e\n\nB.  b\n'),
+    'ol ~ li ~ "p" ~ li ~ "q" ~ ~ ol ~ li ~ "h" ~ ~ ol ~ li ~ "e" ~ ~ ol ~ li ~ "b" ~ ~');
+  // text: a capital with one space, a marker mid-paragraph, no text after it
+  assert.equal(view('B. Smith wrote.\n\nSo\na) not a list\n\nc.\n'), '"B. Smith wrote." "So" "a) not a list" "c."');
 });
 
 test('qmd: simple and multiline tables — columns from dash runs, the [ [ cells ] ] layout', () => {
