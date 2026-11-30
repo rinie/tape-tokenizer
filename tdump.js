@@ -232,7 +232,16 @@ function skipAttributes(u, n, t) {
 // omitted opens AND closes with `~` (`li ~` … `~`): braces always match, and
 // the view never claims a close that is not in the source. Everything else
 // (declarations, other languages) is unchanged.
-function clikeLabel(u, t, unmatched, html = false, decode = true) {
+// the lines of s less their common indent (blank lines don't count): a
+// code body fenced inside a list item shows from its fence's column
+function dedent(s) {
+  const lines = s.split('\n');
+  const inds = lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)[0].length);
+  const n = inds.length ? Math.min(...inds) : 0;
+  return n ? lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)[0].length))).join('\n') : s;
+}
+
+function clikeLabel(u, t, unmatched, html = false, decode = true, unindent = false) {
   const tag = u.tagOf(t);
   const lex = u.lexemeOf(t);
   if (u.classOf(t) === KLASS.TAG) {
@@ -251,6 +260,7 @@ function clikeLabel(u, t, unmatched, html = false, decode = true) {
     // kept by text before an omitted end tag) is layout, not content: drop
     // it. A trailing space on the same line ("Intro with ") stays.
     let txt = lex.replace(/\s*[\r\n]\s*$/, '');
+    if (unindent && txt.includes('\n')) txt = dedent(txt);
     // qmd: no decoding — a code cell's body is code
     if (decode && !(html && inRawText(u, t))) txt = decodeEntities(txt, html);
     return JSON.stringify(txt.length > 60 ? txt.slice(0, 60) + '…' : txt);
@@ -299,7 +309,7 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
   // XML/HTML start tags carry attributes; qmd tags have none, and the token
   // after one (a table's zero-width '[') is content, never skipped
   const attrs = lang === 'xml' || lang === 'html';
-  const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang !== 'qmd') : (t) => outlineLabel(u, t);
+  const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang !== 'qmd', lang === 'qmd') : (t) => outlineLabel(u, t);
   const lines = [];
   let t = 0;
   while (t < n) {
