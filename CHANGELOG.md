@@ -34,9 +34,20 @@ format (#84), and table captions (#86), cut as **v0.10.0**. After it,
 raw HTML blocks (#89), ESLint 10 with CI (#91), attribute-only divs
 named by their first key (#93), setext headings (#95), and simple and
 multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
-list markers.
+list markers (#98), and fence bodies in list items shown dedented.
 
-## Unreleased — qmd: fancy list markers
+## Unreleased — tdump: qmd text labels dedented
+
+- In `--outline --clike` on a `.qmd` file, a code block fenced inside a
+  list item showed the item's indent in its label
+  (`"    ---\n    title…"`, from Quarto's reveal.js page). A multi-line
+  text label now drops the indent its lines share, so it reads from the
+  fence's column (`"---\ntitle…"`); the body's own nesting stays.
+- The view only: the tape keeps every byte. Four labels on two of the 23
+  real pages change (pdf-basics, revealjs presenting); the rest are
+  unchanged.
+
+## PR #98 — qmd: fancy list markers · 2026-11-30
 
 - Pandoc's other ordered-list markers — letters (`a.`, `B)`), roman
   numerals (`iv.`), parentheses (`(1)`, `(a)`), `#.` and example lists

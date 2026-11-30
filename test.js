@@ -425,6 +425,16 @@ test('qmd: fancy list markers — letters, roman, (n), #., (@) open ol; a style 
   assert.equal(view('B. Smith wrote.\n\nSo\na) not a list\n\nc.\n'), '"B. Smith wrote." "So" "a) not a list" "c."');
 });
 
+test('tdump --outline --clike qmd: a fence body in a list item shows from its fence column', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).map((x) => x.trim());
+  // the item's 4-column indent is layout; the body's own nesting stays
+  assert.deepEqual(view('1.  x\n\n    ```yaml\n    a:\n      b: 1\n    ```\n'),
+    ['ol ~', 'li ~', '"x"', 'code.yaml {', '"a:\\n  b: 1"', '}', '~', '~']);
+  // the tape keeps every byte; only the label is dedented
+  const src = '1.  x\n\n    ```yaml\n    a:\n      b: 1\n    ```\n';
+  assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
+});
+
 test('qmd: simple and multiline tables — columns from dash runs, the [ [ cells ] ] layout', () => {
   const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
   // simple: a row per line, a blank cell kept as "" so columns stay aligned
