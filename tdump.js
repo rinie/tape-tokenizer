@@ -73,13 +73,24 @@ OPTIONS
                    multiline tables as
                    [ rows [ cells ] ] and a ': caption' after one as
                    caption ~ … ~, | lines as lineblock ~ … ~,
-                   text undecoded.
+                   text undecoded. ics: VEVENT { … } for BEGIN/END, each
+                   property one line — name and parameters as written,
+                   then the value (DTSTART;TZID="…": "20261207T093000"),
+                   folded lines joined, \\n \\, \\; escapes decoded.
+  -r, --report     Is the file whole, and what is wrong with it: the
+                   lossless check and every finding with its line
+                   (unclosed/orphan tags and brackets; ics also LF-only
+                   line ends, a fold that splits a character, UTF-8 read
+                   as Latin-1 upstream, a line without ':'). For ics also
+                   a summary: components, properties, folds (continued
+                   with a space or a tab), line ends, the longest line.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
-                   json5 | qmd. Default: detect from the file extension
+                   json5 | qmd | ics. Default: detect from the file extension
                    (.xml/.svg -> xml, .html/.htm -> html, .rs -> rust,
                    .sql/.pks/.pkb -> sql [Oracle], .py -> py,
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
-                   .qmd -> qmd [Quarto block structure], else js).
+                   .qmd -> qmd [Quarto block structure],
+                   .ics/.vcf -> ics [iCalendar, vCard], else js).
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
@@ -311,14 +322,66 @@ function inRawText(u, t) {
   return false;
 }
 
+// An ics property [t, link): `DTSTART;TZID="W. Europe Standard Time": "2026…"`.
+// Name and parameters as written, the value as a string — folds removed;
+// in --clike also its text escapes (\n \, \; \\), like character references.
+const unfoldIcs = (s) => s.replace(/\r?\n[ \t]/g, '');
+function icsProperty(u, t, link, clike) {
+  let colon = link;
+  for (let i = t + 1; i < link; i++) if (u.classOf(i) === KLASS.PUNCT && u.lexemeOf(i) === ':') { colon = i; break; }
+  const head = unfoldIcs(u.src.slice(u.offsetOf(t), u.offsetOf(colon)));
+  let value = colon < link ? unfoldIcs(u.src.slice(u.offsetOf(colon) + 1, u.offsetOf(link))) : '';
+  if (clike) value = value.replace(/\\([nN,;\\])/g, (m, c) => (c === 'n' || c === 'N' ? '\n' : c));
+  return `${head}: ${JSON.stringify(value.length > 60 ? value.slice(0, 60) + '…' : value)}`;
+}
+
+// --report: is the file whole, and what is wrong with it — the lossless
+// check, every finding with its line, and for ics a summary of what the
+// importer will meet (components, folds and how they continue, line ends,
+// the longest physical line in octets; RFC 5545 folds at 75).
+function reportView(src, lang) {
+  const u = tokenize(src, lang);
+  const lineOf = (off) => src.slice(0, off).split('\n').length;
+  const out = [`report (${lang}): ${u.length} tokens, ${src.length} chars, lossless ${u.reconstruct() === src ? 'PASS' : 'FAIL'}`];
+  const findings = u.repairMap();
+  out.push(findings.length ? `findings (${findings.length}):` : 'findings: none');
+  for (const f of findings) {
+    const at = f.offset ?? f.startOffset ?? 0;
+    out.push(`  line ${String(lineOf(at)).padStart(5)}  ${f.kind}${f.char !== undefined ? `  ${JSON.stringify(f.char)}` : ''}`);
+  }
+  if (lang === 'ics') {
+    const comps = new Map();
+    let props = 0;
+    for (let t = 0; t < u.length; t++) {
+      if (u.classOf(t) !== KLASS.TAG || u.tagOf(t) !== 0x7B) continue;
+      const l = u.linkOf(t);
+      if (l !== -1 && u.tagOf(l) === 0x7E) props++;
+      else comps.set(u.lexemeOf(t), (comps.get(u.lexemeOf(t)) || 0) + 1);
+    }
+    const folds = [...src.matchAll(/\r?\n([ \t])/g)];
+    const tabs = folds.filter((m) => m[1] === '\t').length;
+    const crlf = (src.match(/\r\n/g) || []).length;
+    const lf = (src.match(/\n/g) || []).length - crlf;
+    const phys = src.split(/\r?\n/);
+    const longest = phys.reduce((a, l, k) => (Buffer.byteLength(l) > a.n ? { n: Buffer.byteLength(l), k } : a), { n: 0, k: 0 });
+    out.push('ics:');
+    out.push(`  components: ${[...comps].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+    out.push(`  properties: ${props}`);
+    out.push(`  folded line breaks: ${folds.length} (continued with a space: ${folds.length - tabs}, with a tab: ${tabs})`);
+    out.push(`  line ends: CRLF ${crlf}, LF ${lf}`);
+    out.push(`  longest line: ${longest.n} octets (line ${longest.k + 1}; RFC 5545 folds at 75)`);
+  }
+  return out.join('\n');
+}
+
 function outlineView(src, lang, maxDepth, { clike = false } = {}) {
   const u = tokenize(src, lang);
   const n = u.length;
-  const markup = lang === 'xml' || lang === 'html' || lang === 'qmd';
+  const markup = lang === 'xml' || lang === 'html' || lang === 'qmd' || lang === 'ics';
   // XML/HTML start tags carry attributes; qmd tags have none, and the token
   // after one (a table's zero-width '[') is content, never skipped
   const attrs = lang === 'xml' || lang === 'html';
-  const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang !== 'qmd', lang === 'qmd') : (t) => outlineLabel(u, t);
+  const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang === 'xml' || lang === 'html', lang === 'qmd') : (t) => outlineLabel(u, t);
   const lines = [];
   let t = 0;
   while (t < n) {
@@ -329,6 +392,13 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
     const indent = '  '.repeat(d);
     const link = u.linkOf(t);
     const isOpener = link !== -1 && link > t;
+    // ics: a property (closed '~' at its line's end) is one line — its name
+    // and parameters as written, then its value; folds unfolded
+    if (lang === 'ics' && klass === KLASS.TAG && u.tagOf(t) === 0x7B && isOpener && u.tagOf(link) === 0x7E) {
+      lines.push(indent + icsProperty(u, t, link, clike));
+      t = link + 1;
+      continue;
+    }
     // <b y="2"/>: an element closed by the '/>' after its attributes is one
     // self-contained line, the same '/' as an attribute-less <c/>
     if (markup && isOpener && u.classOf(link) === KLASS.PUNCT) {
@@ -411,6 +481,7 @@ function main() {
         signal:  { type: 'boolean' },
         outline: { type: 'string',  short: 'o' },
         clike:   { type: 'boolean' },
+        report:  { type: 'boolean', short: 'r' },
         lang:    { type: 'string',  short: 'l' },
         help:    { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'V' },
@@ -438,9 +509,10 @@ function main() {
     src = positionals[0] === '-' ? readFileSync(0, 'utf8') : readFileSync(positionals[0], 'utf8');
   } catch { fail(`cannot read '${positionals[0]}'`); }
 
+  if (values.report) { process.stdout.write(reportView(src, lang) + '\n'); return; }
   process.stdout.write((outlineDepth ? outlineView(src, lang, outlineDepth, { clike: !!values.clike }) : dumpTokens(src, mode, lang)) + '\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
 
-export { dumpTokens, detectIndentUnit, briefWs, outlineView };
+export { dumpTokens, detectIndentUnit, briefWs, outlineView, reportView };
