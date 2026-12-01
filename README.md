@@ -63,6 +63,19 @@ grammared into an AST.
   miss, entries the directory forgot, names or sizes that differ, stray
   or trailing bytes, an archive cut off, and every entry's CRC-32 checked
   by decompressing it.
+- **JPEG and TIFF, with their EXIF (`.jpg`; `.tif`, and the raw formats
+  built on TIFF — `.dng`, `.nef`, `.cr2`, `.arw`, `.rw2`, …).** Read as
+  bytes like zip. A JPEG is `image { … }` from SOI to EOI, a segment per
+  marker (the scan data inside `SOS`); the EXIF block in `APP1` is a TIFF
+  structure, and its directories point at each other and at their values
+  by offset — so they are collected first and laid down in byte order:
+  `tiff { IFD0 { Make; Orientation; … } ExifIFD { … } GPS { … } IFD1 { … }
+  image { … } }`, the thumbnail an image again. The outline shows each
+  entry's value (`Orientation: 6 (rotate 90 CW)`, `ExposureTime: 1/250`);
+  `--report` adds stray or trailing bytes, segments cut off, offsets
+  outside the block, directories cut off or reached twice, overlapping
+  data, and a summary: sizes, segments, directories, camera, Orientation,
+  dates, GPS.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -126,6 +139,11 @@ node tdump.js --outline 99 --clike samples\sample.zip
                                 :: directory { file "…": … @ 127 }, the archive comment
 node tdump.js --report samples\sample.zip
                                 :: findings by byte offset, entries by method, CRCs
+node tdump.js --outline 99 samplessample.jpg
+                                :: jpeg: image { APP1 "Exif" { tiff (big-endian) {
+                                :: IFD0 { Orientation: 6 (rotate 90 CW) … } … } } }
+node tdump.js --report samplessample.jpg
+                                :: findings by byte offset, size, segments, EXIF facts
 node tfreq.js src\              :: token/operator-role frequencies over a tree
 node tfind.js -u 2 "PRINT?rawJob=true" "openapi-exploration\transsmart\Transsmart APIv2.postman_collection.json"
                                 :: zoom by CONTENT instead of depth — breadcrumb of
@@ -165,8 +183,8 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      single pass; tag byte IS the mnemonic
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
-                     structure], iCalendar/vCard, MIME email, zip [binary,
-                     read as latin1] — Python/YAML via the indentation
+                     structure], iCalendar/vCard, MIME email, zip, JPEG and
+                     TIFF with EXIF [binary, read as latin1] — Python/YAML via the indentation
                      bracket family :{ }: )
 valuetape.js         §13b spike (historical; superseded by unilexer.js)
 mergegate.js         §13c spike: scanner as a structure-aware merge gate
@@ -210,8 +228,8 @@ ride on layer 2.
 - [`docs/tape-parser-design-decisions.md`](docs/tape-parser-design-decisions.md)
   — the living design spine: philosophy (Postel's Law + Chesterton's Fence), the
   recognition taxonomy (§2a), and future directions (§13: def/use, value/index,
-  structure-aware merge; §13g: formats on the list — EXIF, PNG, PDF, tar, and
-  follow-ups to the ics, eml and zip modes).
+  structure-aware merge; §13g: formats on the list — PNG, PDF, tar, and
+  follow-ups to the ics, eml, zip and jpeg modes; EXIF since built).
 - [`docs/lexical-tables-findings.md`](docs/lexical-tables-findings.md) — what
   validating tables against real files revealed (harvested-table holes, the
   `<…>` include hazard, the resolved JS regex hole).

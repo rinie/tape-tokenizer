@@ -775,7 +775,8 @@ skeleton, fold the routine.
 
 > **Ideas** — collected here so they are not lost in a CHANGELOG footnote.
 > Each would be its own PR, with a synthetic sample and a fuzz like the
-> ics, eml and zip modes.
+> ics, eml and zip modes. **EXIF is built** (the `jpeg` and `tiff` modes):
+> the row below is kept as the plan it followed.
 
 The modes so far split into text formats with named structure (ics, eml)
 and the first binary one (zip, read as latin1: one char per byte, so tape
@@ -786,7 +787,7 @@ below fit one of those two molds.
 
 | format | structure the tape would hold | findings worth reporting |
 |---|---|---|
-| **EXIF** (JPEG, also TIFF/HEIC) | JPEG as a chain of marker segments (`FFD8`, `APPn` with lengths, `SOS` then entropy-coded data to `FFD9`); the EXIF block in `APP1` (`Exif\0\0`) is a TIFF structure: byte order (`II`/`MM`), IFD0 linking to the Exif, GPS and interop IFDs and to IFD1 (the thumbnail), each IFD a list of tag/type/count/value-or-offset entries — an offset-linked graph like zip's directory | offsets outside the block or overlapping, an IFD chain that loops, counts that overrun, a segment length past the file's end, data after `FFD9`, a thumbnail that is not a JPEG; and the values people ask about: **Orientation (0x0112)**, DateTimeOriginal, camera model, GPS — the orientation tag is what photo-rotation fixes turn on |
+| **EXIF** (JPEG, also TIFF/HEIC) — *built: `jpeg`, `tiff`* | JPEG as a chain of marker segments (`FFD8`, `APPn` with lengths, `SOS` then entropy-coded data to `FFD9`); the EXIF block in `APP1` (`Exif\0\0`) is a TIFF structure: byte order (`II`/`MM`), IFD0 linking to the Exif, GPS and interop IFDs and to IFD1 (the thumbnail), each IFD a list of tag/type/count/value-or-offset entries — an offset-linked graph like zip's directory | offsets outside the block or overlapping, an IFD chain that loops, counts that overrun, a segment length past the file's end, data after `FFD9`, a thumbnail that is not a JPEG; and the values people ask about: **Orientation (0x0112)**, DateTimeOriginal, camera model, GPS — the orientation tag is what photo-rotation fixes turn on |
 | **PNG** | a signature, then length-tagged chunks (`IHDR` … `IDAT` … `IEND`) | a CRC that does not match a chunk, chunks after `IEND`, a missing `IHDR`, critical chunks out of order |
 | **PDF** | text and binary mixed: objects (`n 0 obj` … `endobj`), streams with a declared `/Length`, a cross-reference table at the end pointing at object offsets — again a directory that can disagree with what it lists | xref offsets that miss their object, a `/Length` that is wrong, incremental updates layered on top, objects nothing references |
 | **tar** | 512-byte headers, each followed by its data padded to 512, two zero blocks at the end; no directory | a header checksum that fails, data cut off, missing end blocks |
@@ -801,5 +802,9 @@ below fit one of those two molds.
 - **An ics writer**: refold an Outlook export's tab-folded lines with a
   space (or unfold them) and fix UTF-8 read as Latin-1, for importers
   that choke on them (Gmail).
+- **EXIF follow-ups**: HEIC (EXIF inside an ISO-BMFF box tree), maker
+  notes (each camera maker's own IFD inside `MakerNote`), XMP in `APP1`
+  through XML mode, MPF's index of the extra images after the first EOI,
+  and the strips' and tiles' labels in the outline (now `<N bytes>`).
 - **tfind on binary data**: its zoomed view prints raw bytes; it should
   print the outline's labels instead.

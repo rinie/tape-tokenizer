@@ -22,3 +22,7 @@
 
 # zip and the formats built on it are binary: never converted, never diffed as text
 *.zip  binary
+
+# images: binary too
+*.jpg  binary
+*.tif  binary
