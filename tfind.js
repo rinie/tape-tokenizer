@@ -22,7 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, LANGS, langOfPath, tokenizeAs as tokenize } from './unilexer.js';
+import { KLASS, LANGS, langOfPath, tokenizeAs as tokenize, sourceEncoding } from './unilexer.js';
 
 import { VERSION } from './version.js';
 
@@ -175,7 +175,7 @@ function main() {
   if (!lang) lang = langOfPath(filePath) ?? 'js';
 
   let src;
-  try { src = readFileSync(filePath, 'utf8'); } catch { fail(`cannot read '${filePath}'`); }
+  try { src = readFileSync(filePath, sourceEncoding(lang)); } catch { fail(`cannot read '${filePath}'`); }
 
   const u = tokenize(src, lang);
   const n = u.length;

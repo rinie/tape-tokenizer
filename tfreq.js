@@ -14,7 +14,7 @@ import { readFileSync, statSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, KLASS_NAME, langOfPath, tokenizeAs } from './unilexer.js';
+import { KLASS, KLASS_NAME, langOfPath, tokenizeAs, sourceEncoding } from './unilexer.js';
 import { OP_LITERAL } from './token-tags.js';
 
 import { VERSION } from './version.js';
@@ -80,7 +80,7 @@ function analyze(files) {
     const lang = langOfPath(path);
     if (!lang) continue;
     let src;
-    try { src = readFileSync(path, 'utf8'); } catch { continue; }
+    try { src = readFileSync(path, sourceEncoding(lang)); } catch { continue; }
     const u = tokenizeAs(src, lang);
     files_++; tokens += u.length; bytes += src.length;
 

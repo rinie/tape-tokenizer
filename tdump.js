@@ -32,7 +32,8 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, KLASS_NAME, LANGS, langOfPath, tokenizeAs as tokenize } from './unilexer.js';
+import { inflateRawSync } from 'node:zlib';
+import { KLASS, KLASS_NAME, LANGS, langOfPath, tokenizeAs as tokenize, sourceEncoding } from './unilexer.js';
 
 import { VERSION } from './version.js';
 
@@ -83,25 +84,38 @@ OPTIONS
                    part, message/rfc822 ~ … ~ for a forwarded mail, and a
                    body as one line: text/plain: "…" (quoted-printable
                    decoded) or text/csv "totals.csv": base64, 26 bytes.
+                   zip (read as bytes): each local entry one line
+                   (entry "data/totals.csv": deflate, 33 → 520 bytes),
+                   directory { file "…": …, @ offset } closed by the
+                   end record, other bytes as a string or <N bytes>.
   -r, --report     Is the file whole, and what is wrong with it: the
                    lossless check and every finding with its line
                    (unclosed/orphan tags and brackets; ics also LF-only
                    line ends, a fold that splits a character, UTF-8 read
                    as Latin-1 upstream, a line without ':'; eml also a
                    multipart with no close delimiter, no or an unused
-                   boundary, a bad header line, lines over 998 octets).
+                   boundary, a bad header line, lines over 998 octets;
+                   zip, by byte offset: a directory offset that is not a
+                   local header, an entry the directory does not list,
+                   names or sizes that differ, a wrong entry count,
+                   leading, unaccounted or trailing bytes, data or a
+                   record cut off, no end record, offsets shifted by a
+                   stub, and a CRC-32 that does not match the data).
                    For ics also a summary: components, properties, folds
                    (continued with a space or a tab), line ends, the
                    longest line; for eml: header fields, bodies by type,
-                   multipart nesting, attachments, line ends.
+                   multipart nesting, attachments, line ends; for zip:
+                   entries by method, sizes, CRCs checked.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
-                   json5 | qmd | ics | eml. Default: detect from the file
-                   extension (.xml/.svg -> xml, .html/.htm -> html,
+                   json5 | qmd | ics | eml | zip. Default: detect from the
+                   file extension (.xml/.svg -> xml, .html/.htm -> html,
                    .rs -> rust, .sql/.pks/.pkb -> sql [Oracle], .py -> py,
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
                    .qmd -> qmd [Quarto block structure],
                    .ics/.vcf -> ics [iCalendar, vCard],
-                   .eml/.mht/.mhtml -> eml [MIME email], else js).
+                   .eml/.mht/.mhtml -> eml [MIME email],
+                   .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
+                   zip, else js).
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
@@ -350,15 +364,37 @@ function icsProperty(u, t, link, clike) {
 // check, every finding with its line, and for ics a summary of what the
 // importer will meet (components, folds and how they continue, line ends,
 // the longest physical line in octets; RFC 5545 folds at 75).
+// For zip, a finding's place is its byte offset (a binary file has no
+// lines), and the entries' data is checked: stored and deflated entries are
+// decompressed and their CRC-32 compared with the headers'.
 function reportView(src, lang) {
   const u = tokenize(src, lang);
+  const binary = lang === 'zip';
   const lineOf = (off) => src.slice(0, off).split('\n').length;
-  const out = [`report (${lang}): ${u.length} tokens, ${src.length} chars, lossless ${u.reconstruct() === src ? 'PASS' : 'FAIL'}`];
+  const out = [`report (${lang}): ${u.length} tokens, ${src.length} ${binary ? 'bytes' : 'chars'}, lossless ${u.reconstruct() === src ? 'PASS' : 'FAIL'}`];
   const findings = u.repairMap();
+  const entries = binary ? zipEntries(u) : [];
+  for (const e of entries) if (e.check === 'bad') findings.push({ kind: e.problem, char: e.name, offset: e.at });
+  findings.sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   out.push(findings.length ? `findings (${findings.length}):` : 'findings: none');
   for (const f of findings) {
     const at = f.offset ?? f.startOffset ?? 0;
-    out.push(`  line ${String(lineOf(at)).padStart(5)}  ${f.kind}${f.char !== undefined ? `  ${JSON.stringify(f.char)}` : ''}`);
+    const where = binary ? `offset ${String(at).padStart(8)}` : `line ${String(lineOf(at)).padStart(5)}`;
+    out.push(`  ${where}  ${f.kind}${f.char !== undefined ? `  ${JSON.stringify(f.char)}` : ''}`);
+  }
+  if (binary) {
+    const methods = new Map();
+    let csize = 0;
+    let usize = 0;
+    for (const e of entries) { methods.set(e.method, (methods.get(e.method) || 0) + 1); csize += e.csize; usize += Number(e.usize) || 0; }
+    const records = [];
+    for (let t = 0; t < u.length; t++) if (u.classOf(t) === KLASS.TAG && u.tagOf(t) === 0x7B && u.lexemeOf(t) === 'file') records.push(t);
+    const ok = entries.filter((e) => e.check === 'ok').length;
+    const unchecked = entries.filter((e) => e.check === 'skip').length;
+    out.push('zip:');
+    out.push(`  entries: ${entries.length} (${[...methods].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}); directory records: ${records.length}`);
+    out.push(`  data: ${csize} bytes compressed, ${usize} uncompressed`);
+    out.push(`  CRC-32: ${ok} ok, ${entries.length - ok - unchecked} bad, ${unchecked} not checked (method or encryption)`);
   }
   if (lang === 'ics') {
     const comps = new Map();
@@ -478,15 +514,98 @@ function emlBody(u, t, link, clike) {
   return `${head}: ${JSON.stringify(txt.length > 60 ? txt.slice(0, 60) + '…' : txt)}`;
 }
 
+// zip: what each local entry on the tape holds — its name (UTF-8 when flag
+// bit 11 says so, else CP437, read as Latin-1), method, sizes, and whether
+// its data decompresses to the CRC-32 the headers give (the directory's
+// record wins over the local header, which may defer to a descriptor).
+const ZIP_METHODS = { 0: 'stored', 8: 'deflate', 9: 'deflate64', 12: 'bzip2', 14: 'lzma', 93: 'zstd', 95: 'xz', 99: 'aes' };
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xFFFFFFFF;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+};
+const zipName = (bytes, flags) => Buffer.from(bytes, 'latin1').toString(flags & 0x800 ? 'utf8' : 'latin1');
+function zipEntries(u, check = true) {
+  const s = u.src;
+  const u16 = (p) => s.charCodeAt(p) | (s.charCodeAt(p + 1) << 8);
+  const u32 = (p) => u16(p) + u16(p + 2) * 0x10000;
+  // the directory's records by the local header they point at
+  const cd = new Map();
+  for (let t = 0; t < u.length; t++) {
+    if (u.classOf(t) !== KLASS.TAG || u.tagOf(t) !== 0x7B || u.lexemeOf(t) !== 'file') continue;
+    const q = u.offsetOf(t);
+    cd.set(u32(q + 42), { crc: u32(q + 16), usize: u32(q + 24) });
+  }
+  const out = [];
+  for (let t = 0; t < u.length; t++) {
+    if (u.classOf(t) !== KLASS.TAG || u.tagOf(t) !== 0x7B || u.lexemeOf(t) !== 'entry') continue;
+    const p = u.offsetOf(t);
+    const link = u.linkOf(t);
+    const flags = u16(p + 6);
+    const m = u16(p + 8);
+    let name = '';
+    let data = '';
+    let desc = '';
+    for (let i = t + 1; i < link; i++) {
+      if (u.classOf(i) === KLASS.STRING) name = zipName(u.lexemeOf(i), flags);
+      else if (u.classOf(i) === KLASS.TEXT) data = u.lexemeOf(i);
+      else if (u.classOf(i) === KLASS.PUNCT && u.offsetOf(i) > p + 30 && (i === link - 1)) desc = flags & 8 ? u.lexemeOf(i) : '';
+    }
+    const dOff = desc.startsWith('PK\x07\x08') ? 4 : 0;
+    const d32 = (k) => desc.charCodeAt(dOff + k) | (desc.charCodeAt(dOff + k + 1) << 8) | (desc.charCodeAt(dOff + k + 2) << 16) | (desc.charCodeAt(dOff + k + 3) << 24) >>> 0;
+    const rec = cd.get(p);
+    let crc = rec ? rec.crc : flags & 8 && desc ? d32(0) >>> 0 : u32(p + 14);
+    let usize = rec ? rec.usize : flags & 8 && desc ? d32(8) >>> 0 : u32(p + 22);
+    crc >>>= 0;
+    const e = { at: p, name, flags, method: ZIP_METHODS[m] ?? `method ${m}`, csize: data.length, usize, check: 'skip' };
+    if (check && !(flags & 1) && (m === 0 || m === 8)) {
+      try {
+        const raw = m === 8 ? inflateRawSync(Buffer.from(data, 'latin1')) : Buffer.from(data, 'latin1');
+        if (crc32(raw) === crc) e.check = 'ok';
+        else { e.check = 'bad'; e.problem = 'crc-mismatch'; }
+        if (usize === 0xFFFFFFFF || !usize) usize = raw.length;
+        e.usize = usize;
+      } catch { e.check = 'bad'; e.problem = 'data-does-not-inflate'; }
+    }
+    out.push(e);
+  }
+  return out;
+}
+// zip labels: `entry "data/totals.csv": deflate, 33 → 520 bytes`, a
+// directory record `file "…": deflate, 33 → 520 bytes @ 127`, other bytes
+// (a stub, garbage, the archive comment) as a string when they read as
+// text, else by their length
+function zipLabel(u, t, byOffset) {
+  const s = u.src;
+  const u16 = (p) => s.charCodeAt(p) | (s.charCodeAt(p + 1) << 8);
+  const u32 = (p) => u16(p) + u16(p + 2) * 0x10000;
+  const p = u.offsetOf(t);
+  if (u.lexemeOf(t) === 'entry') {
+    const e = byOffset.get(p);
+    const extra = [(e.flags & 8) && 'descriptor', (e.flags & 1) && 'encrypted'].filter(Boolean);
+    return `entry ${JSON.stringify(e.name)}: ${e.method}, ${e.csize} → ${e.usize} bytes${extra.length ? `, ${extra.join(', ')}` : ''}`;
+  }
+  const flags = u16(p + 8);
+  const name = zipName(s.substr(p + 46, u16(p + 28)), flags);
+  return `file ${JSON.stringify(name)}: ${ZIP_METHODS[u16(p + 10)] ?? `method ${u16(p + 10)}`}, ${u32(p + 20)} → ${u32(p + 24)} bytes @ ${u32(p + 42)}`;
+}
+const zipBytes = (s) => (/^[\x20-\x7e\t\r\n]*$/.test(s) ? JSON.stringify(s.length > 60 ? s.slice(0, 60) + '…' : s) : `<${s.length} bytes>`);
+
 function outlineView(src, lang, maxDepth, { clike = false } = {}) {
   const u = tokenize(src, lang);
   const n = u.length;
-  const markup = lang === 'xml' || lang === 'html' || lang === 'qmd' || lang === 'ics' || lang === 'eml';
+  const markup = lang === 'xml' || lang === 'html' || lang === 'qmd' || lang === 'ics' || lang === 'eml' || lang === 'zip';
   // XML/HTML start tags carry attributes; qmd tags have none, and the token
   // after one (a table's zero-width '[') is content, never skipped
   const attrs = lang === 'xml' || lang === 'html';
   const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang === 'xml' || lang === 'html', lang === 'qmd') : (t) => outlineLabel(u, t);
   const lines = [];
+  const zipInfo = lang === 'zip' ? new Map(zipEntries(u, false).map((e) => [e.at, e])) : null;
   let t = 0;
   while (t < n) {
     const klass = u.classOf(t);
@@ -496,6 +615,16 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
     const indent = '  '.repeat(d);
     const link = u.linkOf(t);
     const isOpener = link !== -1 && link > t;
+    // zip: an entry or a directory record is one line; other bytes are a
+    // string when they read as text, else their length
+    if (lang === 'zip') {
+      if (klass === KLASS.TAG && u.tagOf(t) === 0x7B && (u.lexemeOf(t) === 'entry' || u.lexemeOf(t) === 'file') && isOpener) {
+        lines.push(indent + zipLabel(u, t, zipInfo));
+        t = link + 1;
+        continue;
+      }
+      if (klass === KLASS.TEXT) { lines.push(indent + zipBytes(u.lexemeOf(t))); t++; continue; }
+    }
     // ics: a property (closed '~' at its line's end) is one line — its name
     // and parameters as written, then its value; folds unfolded
     if (lang === 'ics' && klass === KLASS.TAG && u.tagOf(t) === 0x7B && isOpener && u.tagOf(link) === 0x7E) {
@@ -621,7 +750,7 @@ function main() {
 
   let src;
   try {
-    src = positionals[0] === '-' ? readFileSync(0, 'utf8') : readFileSync(positionals[0], 'utf8');
+    src = positionals[0] === '-' ? readFileSync(0, sourceEncoding(lang)) : readFileSync(positionals[0], sourceEncoding(lang));
   } catch { fail(`cannot read '${positionals[0]}'`); }
 
   if (values.report) { process.stdout.write(reportView(src, lang) + '\n'); return; }
