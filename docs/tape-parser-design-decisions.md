@@ -770,3 +770,36 @@ quiet `\n` rows share no prefix with it — and it rides the diff `+`/`-` reflex
 The level *change* is the information; unchanged levels stay quiet — the same
 breadth-first instinct as the folding outline (13d's `--outline`): show the
 skeleton, fold the routine.
+
+### 13g. Formats on the list — ideas, not yet built
+
+> **Ideas** — collected here so they are not lost in a CHANGELOG footnote.
+> Each would be its own PR, with a synthetic sample and a fuzz like the
+> ics, eml and zip modes.
+
+The modes so far split into text formats with named structure (ics, eml)
+and the first binary one (zip, read as latin1: one char per byte, so tape
+offsets are byte offsets and nothing in the tape changes). The candidates
+below fit one of those two molds.
+
+**Binary formats**
+
+| format | structure the tape would hold | findings worth reporting |
+|---|---|---|
+| **EXIF** (JPEG, also TIFF/HEIC) | JPEG as a chain of marker segments (`FFD8`, `APPn` with lengths, `SOS` then entropy-coded data to `FFD9`); the EXIF block in `APP1` (`Exif\0\0`) is a TIFF structure: byte order (`II`/`MM`), IFD0 linking to the Exif, GPS and interop IFDs and to IFD1 (the thumbnail), each IFD a list of tag/type/count/value-or-offset entries — an offset-linked graph like zip's directory | offsets outside the block or overlapping, an IFD chain that loops, counts that overrun, a segment length past the file's end, data after `FFD9`, a thumbnail that is not a JPEG; and the values people ask about: **Orientation (0x0112)**, DateTimeOriginal, camera model, GPS — the orientation tag is what photo-rotation fixes turn on |
+| **PNG** | a signature, then length-tagged chunks (`IHDR` … `IDAT` … `IEND`) | a CRC that does not match a chunk, chunks after `IEND`, a missing `IHDR`, critical chunks out of order |
+| **PDF** | text and binary mixed: objects (`n 0 obj` … `endobj`), streams with a declared `/Length`, a cross-reference table at the end pointing at object offsets — again a directory that can disagree with what it lists | xref offsets that miss their object, a `/Length` that is wrong, incremental updates layered on top, objects nothing references |
+| **tar** | 512-byte headers, each followed by its data padded to 512, two zero blocks at the end; no directory | a header checksum that fails, data cut off, missing end blocks |
+
+**Follow-ups to modes that exist**
+
+- **Office XML inside zip** (`.docx`, `.xlsx`, `.epub`): inflate an entry
+  and run XML mode on it — the zip outline gaining the document's tree.
+- **HTML parts in email**: decode quoted-printable/base64 first, then HTML
+  mode — the same decode-then-tape step as Office XML.
+- **mbox**: many messages in one file, split at `From ` lines.
+- **An ics writer**: refold an Outlook export's tab-folded lines with a
+  space (or unfold them) and fix UTF-8 read as Latin-1, for importers
+  that choke on them (Gmail).
+- **tfind on binary data**: its zoomed view prints raw bytes; it should
+  print the outline's labels instead.

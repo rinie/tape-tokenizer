@@ -45,9 +45,19 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 (#111), and an HTML block in a list item ending with it (#112), cut as
 **v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
 (#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
-the first binary format: zip.
+the first binary format: zip (#117), and the format ideas written down.
 
-## Unreleased — zip: the first binary format
+## Unreleased — docs: formats on the list (EXIF and more)
+
+- The design doc gains §13g, the format ideas that were only in PR notes:
+  **EXIF** (JPEG marker segments, the TIFF IFD graph in APP1, findings
+  like offsets out of range or an IFD chain that loops, and the
+  Orientation tag), PNG, PDF and tar, plus follow-ups to the modes that
+  exist — Office XML inside zip, HTML parts in email, mbox, an ics
+  writer for importers that choke on tab folds, tfind on binary data.
+  The README's pointer to §13 mentions it.
+
+## PR #117 — zip: the first binary format · 2026-12-01
 
 - A new `zip` mode (`.zip`, `.jar`, `.docx`, `.xlsx`, `.pptx`, `.odt`,
   `.ods`, `.odp`, `.epub`). The file is read as **latin1** — one char
