@@ -1802,9 +1802,16 @@ class UniLexer {
       let r = cs + 1;
       while (r < ce && (src.charCodeAt(r) === 0x20 || src.charCodeAt(r) === 0x09)) r++;
       ws(cs + 1, r);
-      if (r >= ce || src.charCodeAt(r) !== 0x3E) {               // the last mark: deeper quotes end
+      if (r >= ce || src.charCodeAt(r) !== 0x3E) {               // the last mark: deeper quotes end —
+        // unless the rest continues their paragraph lazily ('>>> foo'
+        // then '> bar': bar is still the innermost quote's)
+        const rest = src.slice(r, ce);
+        const lazy = r < ce && paraJust && !LAZY_STOP.test(rest) && !THEMATIC.test(rest) && !/^[ \t]{4}/.test(rest);
         const deeper = quotesOpen()[lineQ];
-        if (deeper !== undefined) closeDownTo(r, deeper);
+        if (deeper !== undefined && !lazy) {
+          closeDownTo(r, deeper);
+          paraJust = false;                                      // their paragraph ended with them
+        }
       }
       if (r >= ce) { prevBlank = true; return ce; }              // '>' alone: blank inside the quote
       // the quote's content starts after '>' and one optional space: a

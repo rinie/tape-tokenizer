@@ -41,9 +41,21 @@ hidden (#104), indented code labels dedented (#105), a CommonMark
 spec conformance harness (#106), a heading in a list item ending
 with the item (#107), spaced nested and indented quote
 markers (#108), a list needing a blank line after a
-paragraph (#109), and indented code in quotes and after headings.
+paragraph (#109), indented code in quotes and after
+headings (#110), and fewer > marks continuing a quoted paragraph.
 
-## Unreleased — qmd: indented code in quotes and right after a heading
+## Unreleased — qmd: fewer > marks continue a quoted paragraph
+
+- `>>> foo` then `> bar` closed the two inner quotes, so `bar` left the
+  paragraph it continues. A line's last `>` now keeps deeper quotes open
+  when the rest is lazy paragraph text (not a block start, not a rule,
+  not indented code); a blank `>` or a block start still ends them, and
+  the paragraph ends with them, so a list may follow (`> > x` over
+  `> - y`).
+- CommonMark #251 now matches (639 of 652). The 24 real pages and
+  Pandoc's manual are unchanged.
+
+## PR #110 — qmd: indented code in quotes and right after a heading · 2026-12-01
 
 - Indented code inside a block quote (`>     code`) was text: indented
   code was never looked for in a quote. It now is; its lines carry their
