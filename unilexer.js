@@ -1012,7 +1012,15 @@ class UniLexer {
         } else if (top.kind === 'list') {
           if (mk && mk.type === top.name && mk.style === top.style && col >= top.markerCol) return;   // a sibling item
           closeTop(off, TAG_IMPLIED);
-        } else return;                                         // lists never end a div/section
+        } else if (top.kind === 'section') {
+          // a heading inside a list item ('- # Foo'): its section is the
+          // item's and ends with it; a document section is never a list's
+          let s = stack.length - 2;
+          while (s >= 0 && stack[s].kind === 'section') s--;
+          if (s < 0 || stack[s].kind !== 'item') return;
+          if (col >= stack[s].contentCol || lazy) return;
+          closeTop(off, TAG_IMPLIED);
+        } else return;                                         // lists never end a div
       }
     };
     const LIST_MARKER = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
@@ -1251,7 +1259,9 @@ class UniLexer {
         const body = lt.slice(ind.length);
         if (!body) return null;                                  // a blank line ends the paragraph
         const u = SETEXT_UL.exec(body);
-        if (u && colOf(ind) - base <= 3) return { level: u[1][0] === '=' ? 1 : 2, lines, ul: { at: p + ind.length, ce: l.ce } };
+        // the underline sits in the paragraph's container: in an item, at
+        // or past its content column ('- Foo' over '---' is a list, a rule)
+        if (u && colOf(ind) >= base && colOf(ind) - base <= 3) return { level: u[1][0] === '=' ? 1 : 2, lines, ul: { at: p + ind.length, ce: l.ce } };
         if (body[0] === '>' || body[0] === '|' || LAZY_STOP.test(body) || THEMATIC.test(body) || DD_MARK.test(body) || HTML_START.test(body)) return null;
         lines.push({ cs: p + ind.length, ce: l.ce });
         p = l.next;
@@ -1641,7 +1651,10 @@ class UniLexer {
         depth++;
         // the rest of the line is a block of its own at the content column
         // (- - nested, - ::: div, - ``` fence)
+        // — and starts a block, as after a blank line ('- Bar' over '  ---'
+        // is a setext heading)
         const restAt = cs + mk.m[0].length;
+        if (restAt < ce) prevBlank = true;
         return restAt < ce ? block(restAt, ce, next, contentCol) : ce;
       }
       if (fn) {
