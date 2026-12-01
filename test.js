@@ -683,6 +683,15 @@ test('qmd: a heading in a list item is the item\'s; it ends with the item', () =
   assert.equal(view('- Foo\n---\n'), 'ul ~ li ~ "Foo" ~ ~ "---"');
 });
 
+test('qmd: quote markers — spaced nested > > >, a quote indented 1–3 spaces', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // a block's indent counts from after '>' and its space: the third '>' nests
+  assert.equal(view('> > > foo\n\nx\n'), 'blockquote ~ blockquote ~ blockquote ~ "foo" ~ ~ ~ "x"');
+  // an indented quote keeps its heading and list (CommonMark #230, #259)
+  assert.equal(view('   > # Foo\n   > bar\n'), 'blockquote ~ h1 ~ "Foo" "bar" ~ ~');
+  assert.equal(view('   > > 1.  one\n'), 'blockquote ~ blockquote ~ ol ~ li ~ "one" ~ ~ ~ ~');
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);

@@ -38,10 +38,21 @@ list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
 blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
 hidden (#104), indented code labels dedented (#105), a CommonMark
-spec conformance harness (#106), and a heading in a list item ending
-with the item.
+spec conformance harness (#106), a heading in a list item ending
+with the item (#107), and spaced nested and indented quote markers.
 
-## Unreleased — qmd: a heading in a list item ends with the item
+## Unreleased — qmd: spaced nested and indented quote markers
+
+- `> > > foo` gave two quotes and the text `"> foo"`, and a quote
+  indented one to three spaces (`   > # Foo`) lost its heading: a
+  block's indent was measured from the item base only, so the content
+  after a third `>` or an indented `>` looked like indented text. It is
+  now measured from just after the line's last `>` and its optional
+  space.
+- CommonMark #230, #250 and #259 now match (633 of 652). The 24 real
+  pages and Pandoc's manual are unchanged.
+
+## PR #107 — qmd: a heading in a list item ends with the item · 2026-12-01
 
 - `- # Foo` then `- Bar` nested `Bar` inside the `Foo` section: a
   section opened inside a list item never ended, since lists never end
