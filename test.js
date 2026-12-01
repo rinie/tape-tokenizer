@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { UniLexer, KLASS } from './unilexer.js';
+import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
@@ -957,6 +957,95 @@ test('zip: lossless on seeded random cuts, flips and inserted signatures', () =>
     const s = b.toString('latin1');
     assert.equal(new UniLexer().tokenizeZip(s).reconstruct(), s, b.toString('hex'));
     reportView(s, 'zip');
+  }
+});
+
+const imageKinds = (buf, lang = 'jpeg') => {
+  const s = buf.toString('latin1');
+  assert.equal(tokenizeAs(s, lang).reconstruct(), s, 'lossless');
+  return reportView(s, lang).split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]);
+};
+
+test('jpeg: segments, the EXIF block as directories of entries, the thumbnail an image again', () => {
+  const bytes = readFileSync('samples/sample.jpg');
+  const s = bytes.toString('latin1');
+  const u = new UniLexer().tokenizeJpeg(s);
+  assert.ok(Buffer.from(u.reconstruct(), 'latin1').equals(bytes));
+  assert.deepEqual(u.repairMap(), []);
+  const o = outlineView(s, 'jpeg', 99).split('\n').slice(1);
+  assert.deepEqual(o.slice(0, 6), ['image {', '  APP1 "Exif" {', '    tiff (big-endian) {', '      IFD0 {',
+    '        Make: "Tape"', '        Model: "Sample Camera"']);
+  for (const l of ['        Orientation: 6 (rotate 90 CW)', '        ExposureTime: 1/250', '        FNumber: 2.8',
+    '        ExifVersion: "0232"', '        GPSLatitude: 51 28 40', '        JPEGInterchangeFormatLength: 141',
+    '      image {', '        SOS: 1 component, 1 byte of scan data', '  COM: "tape-tokenizer sample image"',
+    '  SOF0 (baseline): 8×8, 1 component, 8-bit', '  DHT: 1 table']) assert.ok(o.includes(l), l);
+  assert.equal(o[o.length - 1], '}');
+  assert.deepEqual(outlineView(s, 'jpeg', 3).split('\n').slice(1, 4), ['image {', '  APP1 "Exif" {', '    tiff (big-endian) { … 68 … }']);
+  const r = reportView(s, 'jpeg');
+  assert.match(r, /lossless PASS\nfindings: none/);
+  assert.match(r, /images: 1 \(8×8, 1 component, 8-bit, baseline\)\n {2}inside the EXIF block: 1/);
+  assert.match(r, /segments: APP1 1, COM 1, DQT 1, SOF0 1, DHT 2, SOS 1/);
+  assert.match(r, /directories: IFD0 10, ExifIFD 7, GPS 5, IFD1 3/);
+  assert.match(r, /Orientation: 6 \(rotate 90 CW\)/);
+  assert.match(r, /bytes outside any image: 0/);
+});
+
+test('tiff: a TIFF file is the same block — directories, values, a strip', () => {
+  const s = readFileSync('samples/sample.tif').toString('latin1');
+  assert.equal(tokenizeAs(s, 'tiff').reconstruct(), s);
+  const o = outlineView(s, 'tiff', 99).split('\n').slice(1);
+  assert.deepEqual([o[0], o[1], o[2], o[o.length - 2], o[o.length - 1]],
+    ['tiff (little-endian) {', '  IFD0 {', '    ImageWidth: 8', '  <64 bytes>', '}']);
+  assert.match(reportView(s, 'tiff'), /findings: none\ntiff:\n {2}directories: IFD0 13\n {2}ImageWidth: 8/);
+  assert.deepEqual(imageKinds(Buffer.from(s, 'latin1').subarray(0, 230), 'tiff'), ['offset-out-of-range']);
+  assert.deepEqual(imageKinds(Buffer.from('II+\0\x10\0\0\0', 'latin1'), 'tiff'), ['bigtiff-not-read']);
+});
+
+test('jpeg: findings — cut off, stray bytes, offsets out of range, loops, overlaps', () => {
+  const j = readFileSync('samples/sample.jpg');
+  assert.deepEqual(imageKinds(j), []);
+  // the EXIF block starts at 12; IFD0 at 20, its entries from 22 (12 bytes each)
+  assert.deepEqual(imageKinds(j.subarray(0, 300)), ['unclosed-tag', 'segment-cut-off', 'offset-out-of-range', 'offset-out-of-range',
+    'ifd-cut-off', 'offset-out-of-range', 'offset-out-of-range', 'offset-out-of-range']);
+  const loop = Buffer.from(j); loop.writeUInt32BE(8, 126);                       // ExifIFD → IFD0
+  assert.deepEqual(imageKinds(loop), ['ifd-loop']);
+  const far = Buffer.from(j); far.writeUInt32BE(0xFFFF, 138);                    // GPS → past the block
+  assert.deepEqual(imageKinds(far), ['offset-out-of-range']);
+  const lap = Buffer.from(j); lap.writeUInt32BE(10, 30);                         // Make's value inside IFD0
+  assert.deepEqual(imageKinds(lap), ['overlapping-data']);
+  const order = Buffer.from(j); order.write('XX', 12, 'latin1');
+  assert.deepEqual(imageKinds(order), ['bad-tiff-header']);
+  const com = j.indexOf('\xFF\xFE', 0, 'latin1');
+  const short = Buffer.from(j); short.writeUInt16BE(1, com + 2);
+  assert.deepEqual(imageKinds(short), ['bad-segment-length', 'not-a-marker']);
+  const dqt = j.lastIndexOf('\xFF\xDB', j.length, 'latin1');
+  assert.deepEqual(imageKinds(Buffer.concat([j.subarray(0, dqt), Buffer.from('xx'), j.subarray(dqt)])), ['not-a-marker']);
+  assert.deepEqual(imageKinds(Buffer.concat([j, Buffer.from('junk')])), ['trailing-bytes']);
+  assert.deepEqual(imageKinds(Buffer.concat([Buffer.from('junk'), j])), ['leading-bytes']);
+  // a second image straight after the first (a multi-picture file) is an image, not trailing bytes
+  assert.deepEqual(imageKinds(Buffer.concat([j, j])), []);
+  assert.match(reportView(Buffer.concat([j, j]).toString('latin1'), 'jpeg'), /images: 2 \(/);
+});
+
+test('jpeg / tiff: lossless on seeded random cuts, flips and copied runs', () => {
+  let seed = 11;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (const [file, lang] of [['samples/sample.jpg', 'jpeg'], ['samples/sample.tif', 'tiff']]) {
+    const z = readFileSync(file);
+    for (let n = 0; n < 1500; n++) {
+      let b = Buffer.from(z);
+      for (let k = 1 + rnd(4); k > 0; k--) {
+        const r = rnd(10);
+        const p = rnd(b.length + 1);
+        if (r < 2) b = b.subarray(0, p);
+        else if (r < 7 && b.length) b[Math.min(p, b.length - 1)] = rnd(4) ? rnd(256) : 0xFF;
+        else { const q = rnd(b.length + 1); b = Buffer.concat([b.subarray(0, p), b.subarray(q, q + 1 + rnd(40)), b.subarray(p)]); }
+      }
+      const s = b.toString('latin1');
+      assert.equal(tokenizeAs(s, lang).reconstruct(), s, b.toString('hex'));
+      reportView(s, lang);
+      outlineView(s, lang, 99);
+    }
   }
 });
 

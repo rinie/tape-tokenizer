@@ -45,9 +45,40 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 (#111), and an HTML block in a list item ending with it (#112), cut as
 **v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
 (#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
-the first binary format: zip (#117), and the format ideas written down.
+the first binary format: zip (#117), the format ideas written down
+(#118), and JPEG/TIFF with their EXIF.
 
-## Unreleased — docs: formats on the list (EXIF and more)
+## Unreleased — jpeg / tiff: images and their EXIF
+
+- New `jpeg` and `tiff` modes (`tokenizeJpeg`, `tokenizeTiff`), read as
+  bytes like zip. A JPEG is `image { … }` from SOI to EOI with a segment
+  per marker, the entropy-coded scan inside `SOS`; standalone markers are
+  void, fill bytes hidden.
+- The EXIF block (`APP1 "Exif"`) and a TIFF file are the same `tiff ~ … ~`
+  block. Its directories point at each other and at values by offset, so
+  the regions are collected first, then laid down in byte order: each
+  directory with its entries as void tags named for their tag
+  (`Orientation`, GPS and Interop tags by their own numbering), values
+  longer than 4 bytes where they lie, the thumbnail (or a raw file's
+  preview) an image again, strips and tiles as data, bytes nothing points
+  at as text.
+- Findings: leading and trailing bytes (an image straight after an EOI,
+  as in multi-picture files, is read as an image), bytes that are no
+  marker, segments cut off or with a bad length, a bad TIFF header,
+  BigTIFF not read, offsets outside the block, directories cut off or
+  reached twice (a loop), overlapping data.
+- `tdump --outline` shows each entry's value, decoded in the block's byte
+  order (`Orientation: 6 (rotate 90 CW)`, `ExposureTime: 1/250`) and each
+  segment on one line (`SOF0 (baseline): 8×8, 1 component, 8-bit`);
+  `--report` gives findings by byte offset and a summary: images and
+  sizes, segments, directories, camera, Orientation, dates, GPS.
+- Synthetic `samples/sample.jpg` (big-endian EXIF, GPS, a thumbnail) and
+  `samples/sample.tif` (little-endian, one strip); 4 tests including a
+  seeded fuzz of both (1500 each). Windows' own wallpapers (up to 6400×4000)
+  read lossless with no findings.
+- `.gitattributes`: `*.jpg` and `*.tif` binary.
+
+## PR #118 — docs: formats on the list (EXIF and more) · 2026-12-01
 
 - The design doc gains §13g, the format ideas that were only in PR notes:
   **EXIF** (JPEG marker segments, the TIFF IFD graph in APP1, findings

@@ -88,6 +88,12 @@ OPTIONS
                    (entry "data/totals.csv": deflate, 33 → 520 bytes),
                    directory { file "…": …, @ offset } closed by the
                    end record, other bytes as a string or <N bytes>.
+                   jpeg / tiff (read as bytes): image { … } from SOI to
+                   EOI, each segment one line (SOF0 (baseline): 4000×3000,
+                   3 components, 8-bit), APP1 "Exif" { tiff (big-endian)
+                   { IFD0 { … } } }, each EXIF entry one line with its
+                   value (Orientation: 6 (rotate 90 CW)), the thumbnail
+                   an image again.
   -r, --report     Is the file whole, and what is wrong with it: the
                    lossless check and every finding with its line
                    (unclosed/orphan tags and brackets; ics also LF-only
@@ -100,14 +106,21 @@ OPTIONS
                    names or sizes that differ, a wrong entry count,
                    leading, unaccounted or trailing bytes, data or a
                    record cut off, no end record, offsets shifted by a
-                   stub, and a CRC-32 that does not match the data).
+                   stub, and a CRC-32 that does not match the data;
+                   jpeg / tiff, by byte offset: leading or trailing bytes,
+                   bytes that are no marker, a segment cut off or with a
+                   bad length, a bad TIFF header, an offset outside the
+                   EXIF block, a directory cut off or reached twice,
+                   overlapping data).
                    For ics also a summary: components, properties, folds
                    (continued with a space or a tab), line ends, the
                    longest line; for eml: header fields, bodies by type,
                    multipart nesting, attachments, line ends; for zip:
-                   entries by method, sizes, CRCs checked.
+                   entries by method, sizes, CRCs checked; for jpeg /
+                   tiff: images and their sizes, segments, directories,
+                   camera, Orientation, dates, GPS.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
-                   json5 | qmd | ics | eml | zip. Default: detect from the
+                   json5 | qmd | ics | eml | zip | jpeg | tiff. Default: detect from the
                    file extension (.xml/.svg -> xml, .html/.htm -> html,
                    .rs -> rust, .sql/.pks/.pkb -> sql [Oracle], .py -> py,
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
@@ -115,7 +128,9 @@ OPTIONS
                    .ics/.vcf -> ics [iCalendar, vCard],
                    .eml/.mht/.mhtml -> eml [MIME email],
                    .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
-                   zip, else js).
+                   zip, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
+                   raw files (.dng/.nef/.cr2/.arw/.rw2/.orf/.pef) -> tiff,
+                   else js).
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
@@ -364,16 +379,16 @@ function icsProperty(u, t, link, clike) {
 // check, every finding with its line, and for ics a summary of what the
 // importer will meet (components, folds and how they continue, line ends,
 // the longest physical line in octets; RFC 5545 folds at 75).
-// For zip, a finding's place is its byte offset (a binary file has no
+// For zip, jpeg and tiff, a finding's place is its byte offset (a binary file has no
 // lines), and the entries' data is checked: stored and deflated entries are
 // decompressed and their CRC-32 compared with the headers'.
 function reportView(src, lang) {
   const u = tokenize(src, lang);
-  const binary = lang === 'zip';
+  const binary = lang === 'zip' || lang === 'jpeg' || lang === 'tiff';
   const lineOf = (off) => src.slice(0, off).split('\n').length;
   const out = [`report (${lang}): ${u.length} tokens, ${src.length} ${binary ? 'bytes' : 'chars'}, lossless ${u.reconstruct() === src ? 'PASS' : 'FAIL'}`];
   const findings = u.repairMap();
-  const entries = binary ? zipEntries(u) : [];
+  const entries = lang === 'zip' ? zipEntries(u) : [];
   for (const e of entries) if (e.check === 'bad') findings.push({ kind: e.problem, char: e.name, offset: e.at });
   findings.sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   out.push(findings.length ? `findings (${findings.length}):` : 'findings: none');
@@ -382,7 +397,8 @@ function reportView(src, lang) {
     const where = binary ? `offset ${String(at).padStart(8)}` : `line ${String(lineOf(at)).padStart(5)}`;
     out.push(`  ${where}  ${f.kind}${f.char !== undefined ? `  ${JSON.stringify(f.char)}` : ''}`);
   }
-  if (binary) {
+  if (lang === 'jpeg' || lang === 'tiff') out.push(...imageSummary(u, lang));
+  if (lang === 'zip') {
     const methods = new Map();
     let csize = 0;
     let usize = 0;
@@ -594,18 +610,189 @@ function zipLabel(u, t, byOffset) {
   const name = zipName(s.substr(p + 46, u16(p + 28)), flags);
   return `file ${JSON.stringify(name)}: ${ZIP_METHODS[u16(p + 10)] ?? `method ${u16(p + 10)}`}, ${u32(p + 20)} → ${u32(p + 24)} bytes @ ${u32(p + 42)}`;
 }
-const zipBytes = (s) => (/^[\x20-\x7e\t\r\n]*$/.test(s) ? JSON.stringify(s.length > 60 ? s.slice(0, 60) + '…' : s) : `<${s.length} bytes>`);
+// jpeg / tiff: an EXIF entry's value, read through the TIFF block it lies in
+// (its byte order, its offsets) — `Orientation: 6 (rotate 90 CW)`,
+// `ExposureTime: 1/250`, `Make: "Tape"`; a JPEG segment on one line —
+// `SOF0 (baseline): 8×8, 1 component, 8-bit`, `DHT: 1 table`.
+const TIFF_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4];
+const ORIENTATION = ['', 'normal', 'mirror horizontal', 'rotate 180', 'mirror vertical',
+  'mirror horizontal and rotate 270 CW', 'rotate 90 CW', 'mirror horizontal and rotate 90 CW', 'rotate 270 CW'];
+const JPEG_SEGMENT = /^(SOF\d+|DHT|DQT|DRI|SOS|COM|APP\d+|JPG\d*|DAC|DNL|DHP|EXP|0xFF[0-9A-F]{2})$/;
+const SOF_KIND = ['baseline', 'extended', 'progressive', 'lossless'];
+// the TIFF block (its offset) each token lies in, -1 outside any
+function tiffBases(u) {
+  const base = new Int32Array(u.length).fill(-1);
+  const stack = [];
+  for (let t = 0; t < u.length; t++) {
+    while (stack.length && stack[stack.length - 1].end < t) stack.pop();
+    if (u.classOf(t) === KLASS.TAG && u.tagOf(t) === 0x7B && u.lexemeOf(t) === 'tiff') {
+      stack.push({ at: u.offsetOf(t), end: u.linkOf(t) === -1 ? u.length : u.linkOf(t) });
+    }
+    if (stack.length) base[t] = stack[stack.length - 1].at;
+  }
+  return base;
+}
+function exifValue(u, t, b) {
+  const s = u.src;
+  const le = s.startsWith('II', b);
+  const c = (p) => s.charCodeAt(p);
+  const u16 = (p) => (le ? c(p) | (c(p + 1) << 8) : (c(p) << 8) | c(p + 1));
+  const u32 = (p) => (le ? u16(p) + u16(p + 2) * 0x10000 : u16(p) * 0x10000 + u16(p + 2));
+  const p = u.offsetOf(t);
+  const type = u16(p + 2);
+  const count = u32(p + 4);
+  if (!TIFF_SIZE[type]) return `type ${type}, ${count} values`;
+  const size = TIFF_SIZE[type] * count;
+  const at = size > 4 ? b + u32(p + 8) : p + 8;
+  if (at + size > s.length) return '<out of range>';
+  if (type === 2 || type === 1 || type === 7) {
+    const raw = s.substr(at, Math.min(count, 200));
+    const txt = raw.replace(/\0+$/, '');
+    if (type === 2 || (txt && /^[\x20-\x7e]*$/.test(txt.replace(/\0/g, '')))) {
+      const v = Buffer.from(type === 2 ? txt.split('\0')[0] : txt.replace(/\0/g, ' ').trim(), 'latin1').toString('utf8');
+      return JSON.stringify(v.length > 60 ? v.slice(0, 60) + '…' : v);
+    }
+    if (type !== 7 || count <= 8) {
+      const bs = [...raw.slice(0, 8)].map((ch) => (type === 7 ? ch.charCodeAt(0).toString(16).padStart(2, '0') : ch.charCodeAt(0)));
+      return bs.join(' ') + (count > 8 ? ` … (${count} values)` : '');
+    }
+    return `<${count} bytes>`;
+  }
+  const buf = Buffer.from(s.substr(at, Math.min(count, 8) * TIFF_SIZE[type]), 'latin1');
+  const vals = [];
+  for (let k = 0; k < Math.min(count, 8); k++) {
+    const o = k * TIFF_SIZE[type];
+    const rd = (fn, off = o) => buf[`read${fn}${le ? 'LE' : 'BE'}`](off);
+    if (type === 3) vals.push(rd('UInt16'));
+    else if (type === 4 || type === 13) vals.push(rd('UInt32'));
+    else if (type === 6) vals.push(buf.readInt8(o));
+    else if (type === 8) vals.push(rd('Int16'));
+    else if (type === 9) vals.push(rd('Int32'));
+    else if (type === 11) vals.push(+rd('Float').toPrecision(6));
+    else if (type === 12) vals.push(+rd('Double').toPrecision(10));
+    else {
+      const n = rd(type === 5 ? 'UInt32' : 'Int32');
+      const d = rd(type === 5 ? 'UInt32' : 'Int32', o + 4);
+      vals.push(d && Number.isInteger(n / d) ? n / d : n === 1 || !d ? `${n}/${d}` : +(n / d).toFixed(4));
+    }
+  }
+  let out = vals.join(' ') + (count > 8 ? ` … (${count} values)` : '');
+  if (u.lexemeOf(t) === 'Orientation' && ORIENTATION[vals[0]]) out += ` (${ORIENTATION[vals[0]]})`;
+  return out;
+}
+function jpegSegment(u, t) {
+  const s = u.src;
+  const p = u.offsetOf(t);
+  const name = u.lexemeOf(t);
+  const c = (k) => (k < s.length ? s.charCodeAt(k) : 0);
+  const q = p + 4;
+  const e = Math.min(s.length, p + 2 + ((c(p + 2) << 8) | c(p + 3)));
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const sof = /^SOF(\d+)$/.exec(name);
+  if (sof) {
+    const kind = SOF_KIND[+sof[1] % 4];
+    return `${name} (${+sof[1] > 8 ? 'arithmetic, ' : ''}${kind}): ${(c(q + 3) << 8) | c(q + 4)}×${(c(q + 1) << 8) | c(q + 2)}, ${plural(c(q + 5), 'component')}, ${c(q)}-bit`;
+  }
+  if (name === 'DQT' || name === 'DHT') {
+    let n = 0;
+    for (let k = q; k < e; n++) {
+      if (name === 'DQT') k += 1 + 64 * (c(k) >> 4 ? 2 : 1);
+      else { let sum = 0; for (let i = 1; i <= 16; i++) sum += c(k + i); k += 17 + sum; }
+    }
+    return `${name}: ${plural(n, 'table')}`;
+  }
+  if (name === 'SOS') return `SOS: ${plural(c(q), 'component')}, ${plural(Math.max(0, u.offsetOf(u.linkOf(t)) - e), 'byte')} of scan data`;
+  if (name === 'DRI') return `DRI: every ${plural((c(q) << 8) | c(q + 1), 'MCU')}`;
+  if (name === 'COM') {
+    const v = Buffer.from(s.slice(q, e), 'latin1').toString('utf8');
+    return `COM: ${JSON.stringify(v.length > 60 ? v.slice(0, 60) + '…' : v)}`;
+  }
+  const id = u.classOf(t + 1) === KLASS.STRING ? ` ${JSON.stringify(u.lexemeOf(t + 1).replace(/\0+$/, ''))}` : '';
+  return `${name}${id}: ${plural(Math.max(0, e - q), 'byte')}`;
+}
+// --report for jpeg / tiff: the images (the top-level ones, and those inside
+// a TIFF block: thumbnails, raw previews), the first image's segments, the
+// directories and their entry counts, and the entries of the first TIFF
+// block a photo is usually asked about: camera, Orientation (what a viewer
+// rotates by), when, how big, where
+const IMAGE_FACTS = ['Make', 'Model', 'Orientation', 'DateTimeOriginal', 'DateTime', 'ImageWidth', 'ImageLength',
+  'PixelXDimension', 'PixelYDimension', 'GPSLatitudeRef', 'GPSLatitude', 'GPSLongitudeRef', 'GPSLongitude'];
+function imageSummary(u, lang) {
+  const bases = tiffBases(u);
+  const images = [];
+  const ifds = [];
+  const facts = new Map();
+  const segs = new Map();
+  const openAt = [];                                             // the image opened at each depth
+  let ifd = null;
+  let trailing = 0;
+  let tops = 0;
+  for (let t = 0; t < u.length; t++) {
+    const klass = u.classOf(t);
+    const tag = u.tagOf(t);
+    const lex = u.lexemeOf(t);
+    const d = u.depthOf(t);
+    if (klass === KLASS.TEXT && d === 0 && t > 0) trailing += lex.length;
+    if (klass !== KLASS.TAG) continue;
+    if (tag === 0x7B && lex === 'image') {
+      openAt[d] = { inside: bases[t] >= 0, size: '' };
+      images.push(openAt[d]);
+      if (d === 0) tops++;
+      continue;
+    }
+    if (tag === 0x7B && JPEG_SEGMENT.test(lex)) {
+      const img = openAt[d - 1];
+      if (img && !img.size && /^SOF/.test(lex)) img.size = jpegSegment(u, t).replace(/^SOF\d+ \((.*)\): (.*)$/, '$2, $1');
+      if (tops === 1 && d === 1) segs.set(lex, (segs.get(lex) || 0) + 1);
+      continue;
+    }
+    if (tag === 0x7B && lex !== 'tiff' && bases[t] >= 0) { ifd = { name: lex, n: 0, end: u.linkOf(t) }; ifds.push(ifd); continue; }
+    if (tag === 0x2F && ifd && t < ifd.end) {
+      ifd.n++;
+      if (IMAGE_FACTS.includes(lex) && !facts.has(lex) && ifds.length && !ifds[0].done) facts.set(lex, exifValue(u, t, bases[t]));
+    }
+    if (tag === 0x7E && lex === 'tiff' && ifds.length) ifds[0].done = true;    // the first block's facts only
+  }
+  const out = [`${lang}:`];
+  if (lang === 'jpeg') {
+    const top = images.filter((i) => !i.inside);
+    out.push(`  images: ${top.length} (${top.map((i) => i.size || 'no frame header').join('; ') || 'none'})`);
+    if (images.length > top.length) out.push(`  inside the EXIF block: ${images.length - top.length} (thumbnail or preview)`);
+    out.push(`  segments: ${[...segs].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+  } else if (images.length) out.push(`  images inside: ${images.length} (thumbnail or preview)`);
+  out.push(`  directories: ${ifds.map((i) => `${i.name} ${i.n}`).join(', ') || 'none'}`);
+  for (const [k, v] of facts) out.push(`  ${k}: ${v}`);
+  if (lang === 'jpeg') out.push(`  bytes outside any image: ${trailing}`);
+  return out;
+}
+
+// an image's container label: `image {`, `tiff (big-endian) {`, `IFD0 {`,
+// `APP1 "Exif" {`
+function imageOpener(u, t) {
+  const lex = u.lexemeOf(t);
+  if (lex === 'tiff') {
+    const b = u.offsetOf(t);
+    const order = u.src.startsWith('II', b) ? 'little-endian' : u.src.startsWith('MM', b) ? 'big-endian' : 'no byte order';
+    return `tiff (${order})`;
+  }
+  if (lex === 'APP1') return 'APP1 "Exif"';
+  return lex;
+}
+
+const zipBytes = (s) => (/^[\x20-\x7e\t\r\n]*$/.test(s) ? JSON.stringify(s.length > 60 ? s.slice(0, 60) + '…' : s) : `<${s.length} byte${s.length === 1 ? '' : 's'}>`);
 
 function outlineView(src, lang, maxDepth, { clike = false } = {}) {
   const u = tokenize(src, lang);
   const n = u.length;
-  const markup = lang === 'xml' || lang === 'html' || lang === 'qmd' || lang === 'ics' || lang === 'eml' || lang === 'zip';
+  const markup = lang === 'xml' || lang === 'html' || lang === 'qmd' || lang === 'ics' || lang === 'eml' || lang === 'zip' || lang === 'jpeg' || lang === 'tiff';
   // XML/HTML start tags carry attributes; qmd tags have none, and the token
   // after one (a table's zero-width '[') is content, never skipped
   const attrs = lang === 'xml' || lang === 'html';
   const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang === 'xml' || lang === 'html', lang === 'qmd') : (t) => outlineLabel(u, t);
   const lines = [];
   const zipInfo = lang === 'zip' ? new Map(zipEntries(u, false).map((e) => [e.at, e])) : null;
+  const image = lang === 'jpeg' || lang === 'tiff';
+  const bases = image ? tiffBases(u) : null;
   let t = 0;
   while (t < n) {
     const klass = u.classOf(t);
@@ -624,6 +811,33 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
         continue;
       }
       if (klass === KLASS.TEXT) { lines.push(indent + zipBytes(u.lexemeOf(t))); t++; continue; }
+    }
+    // jpeg / tiff: an EXIF entry or a JPEG segment is one line; images,
+    // TIFF blocks, directories and the APP1 holding EXIF are containers
+    if (image) {
+      const tag = u.tagOf(t);
+      const lex = u.lexemeOf(t);
+      if (klass === KLASS.TAG && tag === 0x2F) {
+        lines.push(indent + (/^(SOI|RST\d|TEM)$/.test(lex) || bases[t] < 0 ? `${lex};` : `${lex}: ${exifValue(u, t, bases[t])}`));
+        t++;
+        continue;
+      }
+      if (klass === KLASS.TAG && (tag === 0x7D || tag === 0x7E)) { lines.push(`${indent}}`); t++; continue; }
+      if (klass === KLASS.TEXT) { lines.push(indent + zipBytes(u.lexemeOf(t))); t++; continue; }
+      if (klass === KLASS.STRING) { t++; continue; }
+      if (klass === KLASS.TAG && tag === 0x7B) {
+        const exifApp = lex === 'APP1' && u.classOf(t + 1) === KLASS.STRING && u.lexemeOf(t + 2) === 'tiff';
+        if (JPEG_SEGMENT.test(lex) && !exifApp) {
+          lines.push(indent + jpegSegment(u, t));
+          t = isOpener ? link + 1 : u.length;
+          continue;
+        }
+        const lbl = imageOpener(u, t);
+        if (isOpener && d === maxDepth - 1) { lines.push(`${indent}${lbl} { … ${link - t - 1} … }`); t = link + 1; continue; }
+        lines.push(`${indent}${lbl} {${isOpener ? '' : ' …?'}`);
+        t++;
+        continue;
+      }
     }
     // ics: a property (closed '~' at its line's end) is one line — its name
     // and parameters as written, then its value; folds unfolded
