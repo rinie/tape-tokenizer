@@ -722,6 +722,15 @@ test('qmd: indented code in a block quote, and right after a heading or code', (
   assert.equal(view('   > > 1.  one\n>>\n>>     two\n'), 'blockquote ~ blockquote ~ ol ~ li ~ "one" "two" ~ ~ ~ ~');
 });
 
+test('qmd: a line with fewer > marks continues a quoted paragraph lazily', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // CommonMark #251: bar and baz stay in the innermost quote's paragraph
+  assert.equal(view('>>> foo\n> bar\n>>baz\n'), 'blockquote ~ blockquote ~ blockquote ~ "foo" "bar" "baz" ~ ~ ~');
+  // a blank '>' or a block start ends the deeper quotes; a list may follow
+  assert.equal(view('> > a\n>\n> b\n'), 'blockquote ~ blockquote ~ "a" ~ "b" ~');
+  assert.equal(view('> > x\n> - y\n'), 'blockquote ~ blockquote ~ "x" ~ ul ~ li ~ "y" ~ ~ ~');
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);

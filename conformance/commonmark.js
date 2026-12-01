@@ -22,7 +22,6 @@ export const SPEC = fileURLToPath(new URL('./commonmark/spec-0.31.2.json', impor
 export const KNOWN = {
   // gaps
   175: 'gap: an unclosed <div> in a list item swallows the next item',
-  251: 'gap: lazy continuation with fewer > marks',
   // Pandoc
   96: 'pandoc: a leading --- opens YAML front matter',
   98: 'pandoc: a leading --- opens YAML front matter',
