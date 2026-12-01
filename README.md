@@ -52,6 +52,17 @@ grammared into an AST.
   attachment as its type, name and size; `--report` adds a multipart
   with no close delimiter, a missing or unused boundary, a bad header
   line and over-long lines.
+- **Zip archives (`.zip`, and `.docx`, `.xlsx`, `.epub`, `.jar`, … built
+  on it) — the first binary format.** The file is read as latin1, one
+  character per byte, so the tape's offsets are byte offsets and the
+  same tape holds it losslessly. A zip says what it holds twice: a local
+  header before each entry's data, and the central directory at the end.
+  Both go on the tape — `entry ~ … ~` per local entry (header, name,
+  extra, data as one opaque token, descriptor), `directory { file … }`
+  closed by the end record — and `--report` compares them: offsets that
+  miss, entries the directory forgot, names or sizes that differ, stray
+  or trailing bytes, an archive cut off, and every entry's CRC-32 checked
+  by decompressing it.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -110,6 +121,11 @@ node tdump.js --outline 99 --clike samples\sample.eml
                                 :: … ~ }, text/csv "totals.csv": base64, 26 bytes
 node tdump.js --report samples\sample.eml
                                 :: findings, bodies by type, nesting, attachments
+node tdump.js --outline 99 --clike samples\sample.zip
+                                :: zip: entry "data/totals.csv": deflate, 33 → 520 bytes,
+                                :: directory { file "…": … @ 127 }, the archive comment
+node tdump.js --report samples\sample.zip
+                                :: findings by byte offset, entries by method, CRCs
 node tfreq.js src\              :: token/operator-role frequencies over a tree
 node tfind.js -u 2 "PRINT?rawJob=true" "openapi-exploration\transsmart\Transsmart APIv2.postman_collection.json"
                                 :: zoom by CONTENT instead of depth — breadcrumb of
@@ -149,7 +165,8 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      single pass; tag byte IS the mnemonic
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
-                     structure], iCalendar/vCard, MIME email — Python/YAML via the indentation
+                     structure], iCalendar/vCard, MIME email, zip [binary,
+                     read as latin1] — Python/YAML via the indentation
                      bracket family :{ }: )
 valuetape.js         §13b spike (historical; superseded by unilexer.js)
 mergegate.js         §13c spike: scanner as a structure-aware merge gate

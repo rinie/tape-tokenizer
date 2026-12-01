@@ -44,7 +44,45 @@ needing a blank line after a paragraph (#109), indented code in quotes
 and after headings (#110), fewer > marks continuing a quoted paragraph
 (#111), and an HTML block in a list item ending with it (#112), cut as
 **v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
-(#114), and a MIME email mode (#115), cut as **v0.14.0**.
+(#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
+the first binary format: zip.
+
+## Unreleased — zip: the first binary format
+
+- A new `zip` mode (`.zip`, `.jar`, `.docx`, `.xlsx`, `.pptx`, `.odt`,
+  `.ods`, `.odp`, `.epub`). The file is read as **latin1** — one char
+  per byte — so the tape needs no change: offsets are byte offsets, and
+  `reconstruct()` turned back into latin1 bytes is the file.
+  `sourceEncoding(lang)` tells tdump, tfind and tfreq how to read it.
+- On the tape: `entry ~ … ~` per local entry (its 30-byte header as the
+  tag, the name, extra fields, the data as one opaque TEXT, a data
+  descriptor), `directory { file ~ … ~ … }` with one record per entry,
+  closed by the end-of-central-directory record — a real closer, so an
+  archive cut off before it leaves the directory unclosed; zip64 records
+  as punct; the archive comment as text.
+- Findings, by byte offset, from comparing the two views a zip gives: a
+  directory offset that is not a local header, an entry the directory
+  does not list, a name or size or CRC that differs between the headers,
+  an entry count that differs from the end record's, leading bytes (a
+  self-extractor stub), unaccounted bytes, bytes past the comment's
+  declared length, data or a record cut off, no end record, offsets
+  short by a prepended stub. `--report` also decompresses stored and
+  deflated entries and checks their CRC-32, and sums up entries by
+  method and their sizes. The outline shows `entry "data/totals.csv":
+  deflate, 33 → 520 bytes` and `file "…": … @ 127`, names decoded as
+  UTF-8 when flag bit 11 says so.
+- **Setback, corrected:** a first fuzz of 20,000 damaged archives (cut,
+  flipped, spliced, signatures inserted) lost bytes in about 5%: damage
+  that made two regions claim the same bytes — data running into the
+  directory, a negative size, an end record inside a zip64 record —
+  emitted tokens out of order. Each region now starts no earlier than
+  the last one ended; 100,000 cases pass, and a seeded fuzz joins the
+  tests. `samples/sample.zip` is generated (stored, deflated, a
+  directory entry, a UTF-8 name with a descriptor, a comment); the tests
+  build their damaged archives with a small zip writer.
+- Not yet: reading the XML inside a `.docx`/`.xlsx` entry (it needs
+  inflating first), tfind's zoomed view of binary data (it prints the
+  raw bytes).
 
 ## v0.14.0 · 2026-12-01
 

@@ -19,3 +19,6 @@
 *.ics  -text
 *.vcf  -text
 *.eml  -text
+
+# zip and the formats built on it are binary: never converted, never diffed as text
+*.zip  binary

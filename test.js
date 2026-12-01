@@ -14,7 +14,8 @@ import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scann
 import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
 import { analyze } from './defuse.js';
-import { outlineView } from './tdump.js';
+import { outlineView, reportView } from './tdump.js';
+import { deflateRawSync } from 'node:zlib';
 import { runSpec, KNOWN } from './conformance/commonmark.js';
 
 const L = new UniLexer();
@@ -842,6 +843,121 @@ test('tdump --report eml: bodies, nesting, attachments, line ends', () => {
   assert.match(r.stdout, /multipart nesting: 2/);
   assert.match(r.stdout, /attachments:\n {4}text\/csv "totals.csv": base64, 26 bytes\n/);
   assert.match(r.stdout, /line ends: CRLF 52, LF 0/);
+});
+
+// a minimal zip writer for the zip tests: [{ name, data, method: 0|8, descriptor }]
+const CRC_T = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (buf) => { let c = 0xFFFFFFFF; for (const b of buf) c = CRC_T[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function makeZip(entries, comment = '') {
+  const parts = [];
+  const dir = [];
+  let off = 0;
+  for (const e of entries) {
+    const name = Buffer.from(e.name, 'utf8');
+    const raw = Buffer.from(e.data ?? '', 'utf8');
+    const method = e.method ?? 8;
+    const body = method === 8 ? deflateRawSync(raw) : raw;
+    const crc = crc32(raw);
+    const flags = (/[^\x20-\x7e]/.test(e.name) ? 0x800 : 0) | (e.descriptor ? 8 : 0);
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(flags, 6); h.writeUInt16LE(method, 8);
+    h.writeUInt32LE(e.descriptor ? 0 : crc, 14); h.writeUInt32LE(e.descriptor ? 0 : body.length, 18);
+    h.writeUInt32LE(e.descriptor ? 0 : raw.length, 22); h.writeUInt16LE(name.length, 26);
+    const desc = Buffer.alloc(e.descriptor ? 16 : 0);
+    if (e.descriptor) { desc.writeUInt32LE(0x08074b50, 0); desc.writeUInt32LE(crc, 4); desc.writeUInt32LE(body.length, 8); desc.writeUInt32LE(raw.length, 12); }
+    parts.push(h, name, body, desc);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(flags, 8); c.writeUInt16LE(method, 10);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
+    dir.push(c, name);
+    off += 30 + name.length + body.length + desc.length;
+  }
+  const cd = Buffer.concat(dir);
+  const com = Buffer.from(comment, 'utf8');
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16); end.writeUInt16LE(com.length, 20);
+  return Buffer.concat([...parts, cd, end, com]);
+}
+const zipKinds = (buf) => {
+  const s = buf.toString('latin1');
+  const u = new UniLexer().tokenizeZip(s);
+  assert.equal(u.reconstruct(), s, 'lossless');
+  return reportView(s, 'zip').split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]);
+};
+
+test('zip: entries, the directory closed by its end record, every byte kept', () => {
+  const bytes = readFileSync('samples/sample.zip');
+  const s = bytes.toString('latin1');
+  const u = new UniLexer().tokenizeZip(s);
+  assert.ok(Buffer.from(u.reconstruct(), 'latin1').equals(bytes));
+  assert.deepEqual(u.repairMap(), []);
+  assert.deepEqual(outlineView(s, 'zip', 99, { clike: true }).split('\n').slice(1), [
+    'entry "readme.txt": stored, 52 → 52 bytes',
+    'entry "data/": stored, 0 → 0 bytes',
+    'entry "data/totals.csv": deflate, 33 → 520 bytes',
+    'entry "notes/België.txt": deflate, 42 → 43 bytes, descriptor',
+    'directory {',
+    '  file "readme.txt": stored, 52 → 52 bytes @ 0',
+    '  file "data/": stored, 0 → 0 bytes @ 92',
+    '  file "data/totals.csv": deflate, 33 → 520 bytes @ 127',
+    '  file "notes/België.txt": deflate, 42 → 43 bytes @ 205',
+    '}',
+    '"tape-tokenizer sample archive"',
+  ]);
+  const r = reportView(s, 'zip');
+  assert.match(r, /findings: none/);
+  assert.match(r, /entries: 4 \(stored 2, deflate 2\); directory records: 4/);
+  assert.match(r, /CRC-32: 4 ok, 0 bad, 0 not checked/);
+});
+
+test('zip: findings from comparing the local headers, the directory and the data', () => {
+  const z = makeZip([{ name: 'a.txt', data: 'alpha\n'.repeat(5), method: 0 }, { name: 'b.txt', data: 'beta\n'.repeat(9) },
+    { name: 'c.txt', data: 'gamma\n', descriptor: true }], 'note');
+  assert.deepEqual(zipKinds(z), []);
+  const cdAt = z.indexOf('PK\x01\x02', 0, 'latin1');
+  const eocd = z.lastIndexOf('PK\x05\x06', z.length, 'latin1');
+  // cut off in the directory: unclosed, the record cut short, no end record
+  assert.deepEqual(zipKinds(z.subarray(0, cdAt + 60)), ['unclosed-tag', 'record-cut-off', 'no-end-record']);
+  // cut off in the data: a stored entry's CRC fails, a deflated one does not inflate
+  assert.deepEqual(zipKinds(z.subarray(0, 50)), ['data-cut-off', 'crc-mismatch', 'no-end-record']);
+  assert.deepEqual(zipKinds(z.subarray(0, z.indexOf('b.txt', 0, 'latin1') + 9)), ['data-cut-off', 'data-does-not-inflate', 'no-end-record']);
+  // a stub prepended without fixing the offsets
+  assert.deepEqual(zipKinds(Buffer.concat([Buffer.from('MZ stub'), z])), ['leading-bytes', 'offsets-shifted']);
+  // a flipped data byte: the stored entry's CRC no longer matches
+  const flip = Buffer.from(z); flip[40] ^= 0xFF;
+  assert.deepEqual(zipKinds(flip), ['crc-mismatch']);
+  // the second record points at the first entry's data
+  const off = Buffer.from(z); off.writeUInt32LE(10, cdAt + 46 + 5 + 42);
+  assert.deepEqual(zipKinds(off), ['entry-not-in-directory', 'directory-offset-mismatch']);
+  // the end record counts one entry too many; a local name differs; bytes after the comment
+  const count = Buffer.from(z); count.writeUInt16LE(4, eocd + 10);
+  assert.deepEqual(zipKinds(count), ['entry-count-mismatch']);
+  const name = Buffer.from(z); name[30] = 0x41;
+  assert.deepEqual(zipKinds(name), ['name-mismatch']);
+  assert.deepEqual(zipKinds(Buffer.concat([z, Buffer.from('junk')])), ['trailing-bytes']);
+  assert.deepEqual(zipKinds(Buffer.from('not a zip')), ['leading-bytes', 'no-end-record']);
+});
+
+test('zip: lossless on seeded random cuts, flips and inserted signatures', () => {
+  const z = makeZip([{ name: 'a.txt', data: 'alpha', method: 0 }, { name: 'b/c.txt', data: 'beta\n'.repeat(9), descriptor: true }], 'c');
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const sigs = 'PK\x03\x04PK\x01\x02PK\x05\x06PK\x07\x08PK\x06\x06PK\x06\x07';
+  for (let n = 0; n < 1500; n++) {
+    let b = Buffer.from(z);
+    for (let k = 1 + rnd(4); k > 0; k--) {
+      const r = rnd(10);
+      const p = rnd(b.length + 1);
+      if (r < 3) b = b.subarray(0, p);
+      else if (r < 6 && b.length) b[Math.min(p, b.length - 1)] = rnd(256);
+      else if (r < 8) b = Buffer.concat([b.subarray(0, p), Buffer.from(sigs.slice(rnd(24)), 'latin1'), b.subarray(p)]);
+      else { const q = rnd(b.length + 1); b = Buffer.concat([b.subarray(0, p), b.subarray(q, q + 40)]); }
+    }
+    const s = b.toString('latin1');
+    assert.equal(new UniLexer().tokenizeZip(s).reconstruct(), s, b.toString('hex'));
+    reportView(s, 'zip');
+  }
 });
 
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
