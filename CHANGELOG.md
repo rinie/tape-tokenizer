@@ -37,9 +37,22 @@ multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
 list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
 blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
-hidden.
+hidden (#104), and indented code labels dedented.
 
-## Unreleased — qmd: ATX closing hashes
+## Unreleased — tdump: indented code labels dedented
+
+- In `--outline --clike` on a `.qmd` file, an indented code block's
+  label kept the indent on every line after the first
+  (`"| The limerick…\n    | In space…"`, from Pandoc's manual): its
+  text starts after the first line's indent, so #99's common-indent
+  dedent found none. The label now counts that first indent, so every
+  line reads from the code's column; the code's own nesting stays.
+- The view only: the tape keeps every byte. 134 labels in Pandoc's
+  manual and 7 on three of the 24 real Quarto pages change
+  (cross-references, interactive layout, html code); one test's
+  expected label updated.
+
+## PR #104 — qmd: ATX closing hashes · 2026-12-01
 
 - Pandoc's manual writes its headings as `### Bullet lists ###`; the
   closing run stayed in the title (`"Bullet lists ###"`). A closing `#`
