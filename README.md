@@ -76,6 +76,13 @@ grammared into an AST.
   outside the block, directories cut off or reached twice, overlapping
   data, and a summary: sizes, segments, directories, camera, Orientation,
   dates, GPS.
+- **PNG (`.png`, `.apng`).** `png { … }` from the signature to IEND, a
+  chunk per element (length and type, data, CRC); text chunks' keywords
+  split off, `eXIf` read as the same TIFF block as a JPEG's EXIF. The
+  outline decodes IHDR, text (zTXt inflated, iTXt as UTF-8), tIME, pHYs;
+  `--report` adds chunk-order findings (IHDR not first, IDAT split,
+  PLTE after IDAT, unknown critical chunks), checks every CRC-32, and
+  inflates the image data against the size IHDR gives.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -144,6 +151,8 @@ node tdump.js --outline 99 samplessample.jpg
                                 :: IFD0 { Orientation: 6 (rotate 90 CW) … } … } } }
 node tdump.js --report samplessample.jpg
                                 :: findings by byte offset, size, segments, EXIF facts
+node tdump.js --report samplessample.png
+                                :: png: chunks, CRCs, image data inflated, text, EXIF
 node tfreq.js src\              :: token/operator-role frequencies over a tree
 node tfind.js -u 2 "PRINT?rawJob=true" "openapi-exploration\transsmart\Transsmart APIv2.postman_collection.json"
                                 :: zoom by CONTENT instead of depth — breadcrumb of
@@ -184,7 +193,7 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
                      structure], iCalendar/vCard, MIME email, zip, JPEG and
-                     TIFF with EXIF [binary, read as latin1] — Python/YAML via the indentation
+                     TIFF with EXIF, PNG [binary, read as latin1] — Python/YAML via the indentation
                      bracket family :{ }: )
 valuetape.js         §13b spike (historical; superseded by unilexer.js)
 mergegate.js         §13c spike: scanner as a structure-aware merge gate
@@ -228,8 +237,8 @@ ride on layer 2.
 - [`docs/tape-parser-design-decisions.md`](docs/tape-parser-design-decisions.md)
   — the living design spine: philosophy (Postel's Law + Chesterton's Fence), the
   recognition taxonomy (§2a), and future directions (§13: def/use, value/index,
-  structure-aware merge; §13g: formats on the list — PNG, PDF, tar, and
-  follow-ups to the ics, eml, zip and jpeg modes; EXIF since built).
+  structure-aware merge; §13g: formats on the list — PDF, tar, and follow-ups
+  to the ics, eml, zip, jpeg and png modes; EXIF and PNG since built).
 - [`docs/lexical-tables-findings.md`](docs/lexical-tables-findings.md) — what
   validating tables against real files revealed (harvested-table holes, the
   `<…>` include hazard, the resolved JS regex hole).
