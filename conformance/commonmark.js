@@ -21,11 +21,8 @@ export const SPEC = fileURLToPath(new URL('./commonmark/spec-0.31.2.json', impor
 
 export const KNOWN = {
   // gaps
-  115: 'gap: indented code right after a heading, no blank line',
   175: 'gap: an unclosed <div> in a list item swallows the next item',
-  236: 'gap: indented code inside a block quote',
   251: 'gap: lazy continuation with fewer > marks',
-  252: 'gap: indented code inside a block quote',
   // Pandoc
   96: 'pandoc: a leading --- opens YAML front matter',
   98: 'pandoc: a leading --- opens YAML front matter',
@@ -34,7 +31,6 @@ export const KNOWN = {
   303: 'pandoc: a list needs a blank line before it (no lists_without_preceding_blankline)',
   305: 'pandoc: a list needs a blank line before it (no lists_without_preceding_blankline)',
   // edges
-  6: 'edge: tabs after a quote marker make indented code',
   7: 'edge: tabs after a list marker make indented code',
   182: 'edge: a CDATA block',
   216: 'edge: a link reference definition over a setext underline',

@@ -1145,6 +1145,7 @@ class UniLexer {
     let termJust = false;   // the last block line was a dt (blank lines between are fine)
     let tableJust = false;  // … or a pipe/grid table: ': caption' may follow
     let paraJust = false;   // … or paragraph text: a list marker under it is text
+    let codeOk = false;     // … or a heading or code: indented code may follow, no blank
 
     // raw HTML blocks: a line starting with a block-level tag (CommonMark's
     // HTML block names) or <script>/<style>/<pre>/<textarea>. Its block-level
@@ -1402,6 +1403,8 @@ class UniLexer {
       const inList = stack.some((e) => e.kind === 'item' || e.kind === 'list');
       const afterPara = paraJust;
       paraJust = false;
+      const afterCodeOk = codeOk;
+      codeOk = false;
       const mk0 = small && !THEMATIC.test(content) && ((!afterPara || prevBlank || inList) && LIST_MARKER.exec(content) ||
         ((prevBlank || inList) && fancyMarker(content)));
       const mk = mk0 ? (/^[-*+]$/.test(mk0[1]) ? { m: mk0, type: 'ul' } : { m: mk0, type: 'ol', style: olStyle(mk0[1], col) }) : null;
@@ -1423,7 +1426,7 @@ class UniLexer {
       const ls = src.lastIndexOf('\n', cs - 1) + 1;              // a dash table starts its line
       const dashT = small && !cap && !dd && !dt && !mk && !fn && !html && !tableHead && !gridHead && !blockStart && prevBlank && lineQ === 0 &&
         /^[ \t]*$/.test(src.slice(ls, cs)) && dashTable(ls, ce, next);
-      const setext = small && !dashT && !cap && !dd && !dt &&!mk && !fn && !html && !tableHead && !gridHead && !blockStart && prevBlank && lineQ === 0 &&
+      const setext = small && !dashT && !cap && !dd && !dt && !mk && !fn && !html && !tableHead && !gridHead && !blockStart && (prevBlank || afterCodeOk) && lineQ === 0 &&
         !THEMATIC.test(content) && setextAhead(next, col);
       const hr = small && !mk && THEMATIC.test(content);       // a thematic break is never lazy text
       // a line block (Pandoc): '| ' lines after a blank line, not a pipe
@@ -1528,6 +1531,7 @@ class UniLexer {
         const idx = emit(0x7B, KLASS.TAG, `h${level}`, cs, depth);
         stack.push({ idx, name: `h${level}`, kind: 'section', level });
         depth++;
+        codeOk = true;                                           // indented code may follow
         // a closing '#' run (after a space, or the whole title) is punct,
         // not title text: '### Notes ###'; 'C#' and '\#' keep theirs
         const ts = cs + m[0].length;
@@ -1556,6 +1560,7 @@ class UniLexer {
         for (const l of lines) { ws(lastCe, l.cs); inline(l.cs, l.ce); lastCe = l.ce; }
         ws(lastCe, ul.at);
         emit(0x2D, KLASS.PUNCT, src.slice(ul.at, ul.ce), ul.at, depth);
+        codeOk = true;
         return ul.ce;
       }
       if (lineB) {
@@ -1742,20 +1747,31 @@ class UniLexer {
         tableJust = true;
         return lastCe;
       }
-      if (!small && afterBlank && lineQ === 0) {
+      if (!small && (afterBlank || afterCodeOk)) {
         // indented code: 4+ columns past the block indent, after a blank
-        // line (otherwise it continues a paragraph). It runs while lines
-        // stay that deep or blank; no closer in the source, so it ends ~.
-        // (Not inside a quote, where its lines carry '>' marks.)
-        const base = baseFor(col);
+        // line (otherwise it continues a paragraph) or right after a
+        // heading or code. It runs while lines stay that deep or blank; no
+        // closer in the source, so it ends ~. In a quote every line
+        // carries its '>' marks (one text token, like a fence body) and
+        // the depth counts from after them; a line without them ends it.
+        const qPre = lineQ ? new RegExp(`^(?:[ \\t]{0,3}>[ \\t]?){${lineQ}}`) : null;
+        const iBase = baseFor(col);
         let lastCe = ce;
         let p = next;
         while (p < len) {
           const l = lineAt(p);
           const lt = src.slice(p, l.ce);
-          const ind = /^[ \t]*/.exec(lt)[0];
-          if (ind.length < lt.length && colOf(ind) - base < 4) break;
-          if (ind.length < lt.length) lastCe = l.ce;            // blank lines inside, not trailing
+          let pre = '';
+          if (qPre) {
+            const qm = qPre.exec(lt);
+            if (!qm) break;
+            pre = qm[0];
+          }
+          const body = lt.slice(pre.length);
+          const ind = /^[ \t]*/.exec(body)[0];
+          if (!qPre && ind.length === lt.length) { p = l.next; continue; }   // blank inside
+          if (ind.length < body.length && colOf(pre + ind) - Math.max(iBase, colOf(pre)) < 4) break;
+          if (ind.length < body.length) lastCe = l.ce;          // blank lines inside, not trailing
           p = l.next;
         }
         const idx = emit(0x7B, KLASS.TAG, 'code', cs, depth);  // zero-width: the body follows
@@ -1763,6 +1779,7 @@ class UniLexer {
         emit(0x54, KLASS.TEXT, src.slice(cs, lastCe), cs, depth);
         depth--;
         link(idx, emit(TAG_IMPLIED, KLASS.TAG, 'code', lastCe, depth));
+        codeOk = true;
         return lastCe;
       }
       inline(cs, ce);
@@ -1780,6 +1797,7 @@ class UniLexer {
         const idx = emit(0x7B, KLASS.TAG, 'blockquote', cs, depth);   // spans its '>'
         stack.push({ idx, name: 'blockquote', kind: 'quote' });
         depth++;
+        prevBlank = true;                                        // a new quote starts a block
       }
       let r = cs + 1;
       while (r < ce && (src.charCodeAt(r) === 0x20 || src.charCodeAt(r) === 0x09)) r++;
@@ -1791,9 +1809,16 @@ class UniLexer {
       if (r >= ce) { prevBlank = true; return ce; }              // '>' alone: blank inside the quote
       // the quote's content starts after '>' and one optional space: a
       // block's indent is measured from there ('> > >', '   > # Foo')
+      // Columns inside count from where the quote's content started on its
+      // first line, so an item opened there lines up with later lines whose
+      // '>' marks sit elsewhere ('   > > 1.  one' then '>>     two').
       const sp = src.charCodeAt(cs + 1);
       qBase = col + 1 + (sp === 0x20 || sp === 0x09 ? 1 : 0);
-      return block(r, ce, next, col + colOf(src.slice(cs, r)));
+      const qe = stack[quotesOpen()[lineQ - 1]];
+      if (qe.cb === undefined) qe.cb = qBase;
+      const shift = qe.cb - qBase;
+      qBase += shift;
+      return block(r, ce, next, col + colOf(src.slice(cs, r)) + shift);
     };
 
     while (i < len) {
@@ -1815,7 +1840,9 @@ class UniLexer {
       lineQ = 0;
       qBase = 0;
       const q = quotesOpen();
-      if (q.length && (rawBlank || (content[0] !== '>' && (prevBlank || LAZY_STOP.test(content) || THEMATIC.test(content))))) {
+      // (only a paragraph continues lazily: after a quote's code or heading
+      // a line without '>' ends it)
+      if (q.length && (rawBlank || (content[0] !== '>' && (prevBlank || !paraJust || LAZY_STOP.test(content) || THEMATIC.test(content))))) {
         closeDownTo(cs, q[0]);
         paraJust = false;                                        // its paragraph ended with it
       }

@@ -40,9 +40,28 @@ blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
 hidden (#104), indented code labels dedented (#105), a CommonMark
 spec conformance harness (#106), a heading in a list item ending
 with the item (#107), spaced nested and indented quote
-markers (#108), and a list needing a blank line after a paragraph.
+markers (#108), a list needing a blank line after a
+paragraph (#109), and indented code in quotes and after headings.
 
-## Unreleased — qmd: a list needs a blank line after a paragraph
+## Unreleased — qmd: indented code in quotes and right after a heading
+
+- Indented code inside a block quote (`>     code`) was text: indented
+  code was never looked for in a quote. It now is; its lines carry their
+  `>` marks (one text token, like a fenced body in a quote) and a line
+  without them ends it. A new quote's first line starts a block, and
+  lazy continuation into a quote is for paragraphs only, so `>     foo`
+  over `    bar` is quoted code, then code.
+- Indented code may follow a heading or other code without a blank
+  line (`# H` over `    foo`), and a setext heading may follow code.
+  After paragraph text it is still the paragraph's continuation.
+- Columns inside a quote count from where its content started on its
+  first line, so a list in a quote lines up when later lines put their
+  `>` marks elsewhere. In `--outline --clike`, a quoted code label no
+  longer pads its first line by the `>` marks' width.
+- CommonMark #6, #115, #236 and #252 now match (638 of 652). The 24 real
+  pages and Pandoc's manual are unchanged.
+
+## PR #109 — qmd: a list needs a blank line after a paragraph · 2026-12-01
 
 - A list marker right under paragraph text opened a list: `…my house is`
   over `14.  The number…`, or a display-math line starting `+ \mathrm`
