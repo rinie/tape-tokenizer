@@ -731,6 +731,16 @@ test('qmd: a line with fewer > marks continues a quoted paragraph lazily', () =>
   assert.equal(view('> > x\n> - y\n'), 'blockquote ~ blockquote ~ "x" ~ ul ~ li ~ "y" ~ ~ ~');
 });
 
+test('qmd: an HTML block in a list item ends with the item', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // CommonMark #175: '- <div>' then '- foo' are two items; the div is
+  // left unclosed (a finding, as at EOF), not foo's container
+  assert.equal(view('- <div>\n- foo\n'), 'ul ~ li ~ div { …? ~ li ~ "foo" ~ ~');
+  assert.deepEqual(new UniLexer().tokenizeQmd('- <div>\n- foo\n').repairMap().map((f) => f.kind), ['unclosed-tag']);
+  // closed inside the item it is unchanged
+  assert.equal(view('- <div>\n  text\n  </div>\n- foo\n'), 'ul ~ li ~ div { "text" } ~ li ~ "foo" ~ ~');
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);

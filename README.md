@@ -184,7 +184,7 @@ dependencies (Node 22+; `package.json` marks the `.js` files as ESM).
 always semicolons, `eqeqeq`, `prefer-const`, `no-var`; `samples/` and
 `openapi-exploration/` are scanner input, not linted — the only dev
 dependencies). qmd mode reconstructs all 652 CommonMark spec examples
-and matches the block structure of 639 (`node conformance/commonmark.js`
+and matches the block structure of 640 (`node conformance/commonmark.js`
 lists the rest and why). CI runs both on Node 22, 24 and 26 for every push and PR.
 Tables are linter-grade and tolerant, not a compiler. See the CHANGELOG for
 what's landed and what's still sketched.

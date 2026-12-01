@@ -1013,14 +1013,18 @@ class UniLexer {
         } else if (top.kind === 'list') {
           if (mk && mk.type === top.name && mk.style === top.style && col >= top.markerCol) return;   // a sibling item
           closeTop(off, TAG_IMPLIED);
-        } else if (top.kind === 'section') {
-          // a heading inside a list item ('- # Foo'): its section is the
-          // item's and ends with it; a document section is never a list's
+        } else if (top.kind === 'section' || top.kind === 'html') {
+          // a heading or an HTML block inside a list item ('- # Foo',
+          // '- <div>'): it is the item's and ends with it — a section or
+          // an optional-end element with '~', an element that needs its
+          // end tag left unclosed (as at EOF). A document-level one is
+          // never a list's.
           let s = stack.length - 2;
-          while (s >= 0 && stack[s].kind === 'section') s--;
+          while (s >= 0 && (stack[s].kind === 'section' || stack[s].kind === 'html')) s--;
           if (s < 0 || stack[s].kind !== 'item') return;
           if (col >= stack[s].contentCol || lazy) return;
-          closeTop(off, TAG_IMPLIED);
+          if (needsEnd(top)) dropTop();
+          else closeTop(off, TAG_IMPLIED);
         } else return;                                         // lists never end a div
       }
     };
