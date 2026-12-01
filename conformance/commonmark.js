@@ -30,7 +30,6 @@ export const KNOWN = {
   252: 'gap: indented code inside a block quote',
   259: 'gap: a quote marker indented 1–3 spaces',
   285: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
-  300: 'gap: a heading in a list item swallows the next items',
   304: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
   367: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
   // Pandoc

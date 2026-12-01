@@ -672,6 +672,17 @@ test('tdump --outline: XML/HTML attributes are hidden, the element tree stays', 
   assert.match(outlineView('{"a": 1}', 'json5', 2), /" "a"/);
 });
 
+test('qmd: a heading in a list item is the item\'s; it ends with the item', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // CommonMark #300: '- # Foo' then '- Bar' are two items, not Bar inside Foo
+  assert.equal(view('- # Foo\n- Bar\n  ---\n  baz\n'), 'ul ~ li ~ h1 ~ "Foo" ~ ~ li ~ h2 ~ "Bar" "baz" ~ ~ ~');
+  // its sections nest inside the item; a heading at column 0 is the document's
+  assert.equal(view('- # Foo\n\n  ## Sub\n\n  more\n\n# Top\n'),
+    'ul ~ li ~ h1 ~ "Foo" h2 ~ "Sub" "more" ~ ~ ~ ~ h1 ~ "Top" ~');
+  // an underline left of the item's content column is a rule after the list
+  assert.equal(view('- Foo\n---\n'), 'ul ~ li ~ "Foo" ~ ~ "---"');
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);

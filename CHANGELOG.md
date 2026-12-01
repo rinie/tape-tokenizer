@@ -37,10 +37,24 @@ multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
 list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
 blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
-hidden (#104), indented code labels dedented (#105), and a CommonMark
-spec conformance harness.
+hidden (#104), indented code labels dedented (#105), a CommonMark
+spec conformance harness (#106), and a heading in a list item ending
+with the item.
 
-## Unreleased — CommonMark spec conformance harness
+## Unreleased — qmd: a heading in a list item ends with the item
+
+- `- # Foo` then `- Bar` nested `Bar` inside the `Foo` section: a
+  section opened inside a list item never ended, since lists never end
+  a section. A section whose container is an item now ends with that
+  item; document sections are unchanged.
+- An item's content starts a block, as after a blank line, so `- Bar`
+  over `  ---` is a setext heading inside the item. An underline left
+  of the item's content column (`- Foo` over `---`) stays a rule after
+  the list.
+- CommonMark #300 now matches (630 of 652). The 24 real pages and
+  Pandoc's manual are unchanged.
+
+## PR #106 — CommonMark spec conformance harness · 2026-12-01
 
 - `conformance/commonmark.js` runs qmd mode over the 652 examples of the
   CommonMark spec 0.31.2 (vendored, CC BY-SA 4.0). Every example must
