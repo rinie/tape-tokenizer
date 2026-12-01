@@ -12,7 +12,7 @@ execute:
      text, a raw {=html} block, an HTML <details> block holding Markdown,
      inline shortcodes, pipe, grid and simple tables (one captioned), a nested
      list, a lettered list with a roman one nested, a block quote holding a
-     list, a definition list and a footnote
+     list, a definition list, a line block and a footnote
      with indented code. One seam is deliberate: a stray ':::' after the
      summary div, closing nothing. -->
 
@@ -119,6 +119,10 @@ b. run the report
 | closed | paid in full, booked |
 |        | on {{< meta date >}} |
 +--------+----------------------+
+
+| Ledger office
+| 1 Main Street
+|    (rear entrance)
 
   Code   Currency
 ------   ----------

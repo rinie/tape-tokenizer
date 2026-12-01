@@ -32,7 +32,8 @@ grammared into an AST.
   (`dl`/`dt`/`dd`), block quotes
   (`blockquote ~`), footnotes (`fn.id ~`), indented code (`code ~`), pipe,
   grid, simple and multiline tables (a `[]` layout: `[` rows `[` cells `]` `]`, then
-  `caption ~` for a `: caption` line) and front
+  `caption ~` for a `: caption` line), line blocks (`| ` lines as
+  `lineblock ~`) and front
   matter go on the same tape; a stray or unclosed
   `:::` or fence is a finding, never a refusal. Inline Markdown stays text.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is

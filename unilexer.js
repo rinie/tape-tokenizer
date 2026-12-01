@@ -901,7 +901,8 @@ class UniLexer {
   //                  tags stay text; <script>/<style>/<pre> bodies are raw
   //   (also: block quotes, footnotes, indented code, definition lists,
   //   grid tables, simple and multiline (dash) tables, table captions,
-  //   raw {=format} blocks — see below)
+  //   raw {=format} blocks, line blocks ('| ' lines as lineblock ~) —
+  //   see below)
   //
   // Not handled (text): block content inside grid-table cells.
   tokenizeQmd(src) {
@@ -1046,6 +1047,7 @@ class UniLexer {
       else k = e === e.toLowerCase() ? 'a' : 'A';
       return k + delim;
     };
+    const LINE_BLOCK = /^\|(?:[ \t]|$)/;                 // a line block line: '| ' or a bare '|'
     const THEMATIC = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
     const TABLE_DELIM = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
     // pipe positions in [a,b): not escaped, not inside `code`
@@ -1407,7 +1409,10 @@ class UniLexer {
       const setext = small && !dashT && !cap && !dd && !dt &&!mk && !fn && !html && !tableHead && !gridHead && !blockStart && prevBlank && lineQ === 0 &&
         !THEMATIC.test(content) && setextAhead(next, col);
       const hr = small && !mk && THEMATIC.test(content);       // a thematic break is never lazy text
-      const structural = mk || fn || cap || dd || dt || setext || dashT || html || tableHead || gridHead || blockStart || hr;
+      // a line block (Pandoc): '| ' lines after a blank line, not a pipe
+      // table (that needs its delimiter row under the header)
+      const lineB = small && !mk && !tableHead && !gridHead && prevBlank && lineQ === 0 && LINE_BLOCK.test(content);
+      const structural = mk || fn || cap || dd || dt || setext || dashT || html || tableHead || gridHead || blockStart || hr || lineB;
       endLists(cs, col, mk || (dd || dt ? { type: 'dl' } : null), !structural && !prevBlank);
       const afterBlank = prevBlank;
       prevBlank = false;
@@ -1524,6 +1529,41 @@ class UniLexer {
         ws(lastCe, ul.at);
         emit(0x2D, KLASS.PUNCT, src.slice(ul.at, ul.ce), ul.at, depth);
         return ul.ce;
+      }
+      if (lineB) {
+        // lineblock ~ "line" … ~: each '|' marker is punct (hidden like a
+        // table's pipes); a line that starts with a space continues the
+        // one before; a blank or any other line ends the block
+        const idx = emit(0x7B, KLASS.TAG, 'lineblock', cs, depth);
+        depth++;
+        let lastCe = cs;
+        let p = cs;
+        let e = ce;
+        let nx = next;
+        for (;;) {
+          if (src.charCodeAt(p) === 0x7C) {
+            ws(lastCe, p);
+            emit(0x7C, KLASS.PUNCT, '|', p, depth);
+            lastCe = p + 1;
+            p++;
+          }
+          const s = p + /^[ \t]*/.exec(src.slice(p, e))[0].length;
+          if (s < e) { ws(lastCe, s); inline(s, e); lastCe = e; }
+          if (nx >= len) break;
+          const l = lineAt(nx);
+          const lt = src.slice(nx, l.ce);
+          const ind = /^[ \t]*/.exec(lt)[0].length;
+          if (ind === lt.length) break;                          // blank
+          const c = colOf(lt.slice(0, ind));
+          if (c === col && LINE_BLOCK.test(lt.slice(ind))) p = nx + ind;   // the next line
+          else if (c > col) p = nx + ind;                         // a continuation
+          else break;
+          e = l.ce;
+          nx = l.next;
+        }
+        depth--;
+        link(idx, emit(TAG_IMPLIED, KLASS.TAG, 'lineblock', lastCe, depth));
+        return lastCe;
       }
       if (cap) {
         // caption ~ … ~: the ':' line and the rest of its paragraph (no

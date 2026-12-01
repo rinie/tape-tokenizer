@@ -72,7 +72,7 @@ OPTIONS
                    code ~ … ~ for indented code), pipe, grid, simple and
                    multiline tables as
                    [ rows [ cells ] ] and a ': caption' after one as
-                   caption ~ … ~,
+                   caption ~ … ~, | lines as lineblock ~ … ~,
                    text undecoded.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
                    json5 | qmd. Default: detect from the file extension
