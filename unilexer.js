@@ -1511,7 +1511,18 @@ class UniLexer {
         const idx = emit(0x7B, KLASS.TAG, `h${level}`, cs, depth);
         stack.push({ idx, name: `h${level}`, kind: 'section', level });
         depth++;
-        inline(cs + m[0].length, ce);
+        // a closing '#' run (after a space, or the whole title) is punct,
+        // not title text: '### Notes ###'; 'C#' and '\#' keep theirs
+        const ts = cs + m[0].length;
+        const close = /(?:^|[ \t]+)(#+)[ \t]*$/.exec(src.slice(ts, ce));
+        if (!close) { inline(ts, ce); return ce; }
+        const te = ts + close.index;
+        const hs = ts + close.index + close[0].indexOf('#');
+        const he = hs + close[1].length;
+        if (te > ts) inline(ts, te);
+        ws(te, hs);
+        emit(0x2D, KLASS.PUNCT, close[1], hs, depth);           // 0x23 is the comment byte
+        ws(he, ce);
         return ce;
       }
       if (dashT) return emitDashTable(dashT, cs);
