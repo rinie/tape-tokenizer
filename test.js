@@ -15,6 +15,7 @@ import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
 import { analyze } from './defuse.js';
 import { outlineView } from './tdump.js';
+import { runSpec, KNOWN } from './conformance/commonmark.js';
 
 const L = new UniLexer();
 let failed = 0;
@@ -669,6 +670,16 @@ test('tdump --outline: XML/HTML attributes are hidden, the element tree stays', 
     ['{ ul', '  { li', '    { a … 1 … } a', '  ~ li', '  { li', '    / img', '    T x', '  ~ li', '} ul']);
   // other languages are untouched: a JSON key is not an attribute
   assert.match(outlineView('{"a": 1}', 'json5', 2), /" "a"/);
+});
+
+test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
+  const rs = runSpec();
+  assert.equal(rs.length, 652);
+  assert.deepEqual(rs.filter((r) => !r.lossless).map((r) => r.example), []);
+  // the differing examples are exactly KNOWN: a new one is a regression, a
+  // known one that now matches must leave KNOWN
+  assert.deepEqual(rs.filter((r) => !r.match).map((r) => r.example),
+    Object.keys(KNOWN).map(Number).sort((a, b) => a - b));
 });
 
 console.log(`\n── ${passed} passed, ${failed} failed ──`);

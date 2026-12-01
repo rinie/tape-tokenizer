@@ -37,9 +37,26 @@ multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
 list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
 blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
-hidden (#104), and indented code labels dedented.
+hidden (#104), indented code labels dedented (#105), and a CommonMark
+spec conformance harness.
 
-## Unreleased — tdump: indented code labels dedented
+## Unreleased — CommonMark spec conformance harness
+
+- `conformance/commonmark.js` runs qmd mode over the 652 examples of the
+  CommonMark spec 0.31.2 (vendored, CC BY-SA 4.0). Every example must
+  reconstruct byte for byte; its block structure (headings, lists,
+  items, block quotes, code blocks, thematic breaks) is compared with the
+  spec's expected HTML, read with our own HTML mode.
+- All 652 are lossless; 629 match. The 23 that differ are listed in
+  `KNOWN` with a reason: 12 gaps to fix, 4 places where qmd follows
+  Pandoc (a leading `---` is front matter, an HTML block ends with its
+  tag line), 7 edges. A test pins the set, so a regression fails and a
+  fix must remove its example.
+- Gaps it found that the real pages and Pandoc's manual did not: a
+  heading in a list item swallowing the next items, nested and indented
+  quote markers, and lists starting mid-paragraph.
+
+## PR #105 — tdump: indented code labels dedented · 2026-12-01
 
 - In `--outline --clike` on a `.qmd` file, an indented code block's
   label kept the indent on every line after the first
