@@ -741,6 +741,44 @@ test('qmd: an HTML block in a list item ends with the item', () => {
   assert.equal(view('- <div>\n  text\n  </div>\n- foo\n'), 'ul ~ li ~ div { "text" } ~ li ~ "foo" ~ ~');
 });
 
+test('ics: components nest, a property is one line, folds unfold in the view only', () => {
+  const ics = (lines) => lines.join('\r\n') + '\r\n';
+  const view = (s) => outlineView(s, 'ics', 99, { clike: true }).split('\n').slice(1).map((x) => x.trim());
+  const src = ics(['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:abc', '\tdef',
+    'DTSTART;TZID="W. Europe, Standard":20261207T093000', 'SUMMARY:A\\, B\\; C', 'DESCRIPTION:one\\ntw', ' o',
+    'END:VEVENT', 'END:VCALENDAR']);
+  assert.deepEqual(view(src), ['VCALENDAR {', 'VEVENT {', 'UID: "abcdef"',
+    'DTSTART;TZID="W. Europe, Standard": "20261207T093000"', 'SUMMARY: "A, B; C"', 'DESCRIPTION: "one\\ntwo"', '}', '}']);
+  // the tape keeps every byte, folds included; no findings
+  const u = new UniLexer().tokenizeIcs(src);
+  assert.equal(u.reconstruct(), src);
+  assert.deepEqual(u.repairMap(), []);
+  assert.equal(new UniLexer().tokenizeIcs(readFileSync('samples/sample.ics', 'utf8')).reconstruct(), readFileSync('samples/sample.ics', 'utf8'));
+});
+
+test('ics: findings — unclosed and orphan components, LF ends, split and mis-decoded characters', () => {
+  const kinds = (s) => new UniLexer().tokenizeIcs(s).repairMap().map((f) => f.kind);
+  // END:VCALENDAR skips an unclosed VEVENT; an END with no BEGIN is an orphan
+  assert.deepEqual(kinds('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR\r\nEND:VTODO\r\n'), ['unclosed-tag', 'orphan-close-tag']);
+  // LF-only line ends: one finding, counted
+  const lf = new UniLexer().tokenizeIcs('BEGIN:VCALENDAR\nEND:VCALENDAR\n').repairMap();
+  assert.deepEqual(lf.map((f) => [f.kind, f.char]), [['lf-line-ends', '2']]);
+  // a fold through a UTF-8 sequence, UTF-8 read as Latin-1, a line without ':'
+  assert.deepEqual(kinds('SUMMARY:Belgi�\r\n �\r\n'), ['fold-splits-char']);
+  assert.deepEqual(kinds('SUMMARY:BelgiÃ«\r\n'), ['utf8-as-latin1']);
+  assert.deepEqual(kinds('BEGIN:VCALENDAR\r\nnot a content line\r\nEND:VCALENDAR\r\n'), ['bad-content-line']);
+});
+
+test('tdump --report: findings with lines; for ics the folds and line ends', () => {
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.ics'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /lossless PASS/);
+  assert.match(r.stdout, /findings: none/);
+  assert.match(r.stdout, /components: VCALENDAR 1, VTIMEZONE 1, STANDARD 1, DAYLIGHT 1, VEVENT 2, VALARM 1/);
+  assert.match(r.stdout, /folded line breaks: 3 \(continued with a space: 2, with a tab: 1\)/);
+  assert.match(r.stdout, /line ends: CRLF 46, LF 0/);
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);

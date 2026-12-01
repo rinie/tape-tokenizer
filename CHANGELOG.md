@@ -43,7 +43,30 @@ item (#107), spaced nested and indented quote markers (#108), a list
 needing a blank line after a paragraph (#109), indented code in quotes
 and after headings (#110), fewer > marks continuing a quoted paragraph
 (#111), and an HTML block in a list item ending with it (#112), cut as
-**v0.13.0**.
+**v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`.
+
+## Unreleased — ics: iCalendar and vCard mode, tdump --report
+
+- A new `ics` mode (`.ics`, `.vcf`): `BEGIN:`/`END:` are linked component
+  tags (`VEVENT { … }`), and each property is an element — its name, its
+  parameters as attributes (`TZID="…"`), `:`, the value as text, closed
+  `~` at the end of its logical line. A folded line (CRLF plus one space
+  or tab, anywhere, even mid-word) stays inside the tokens it falls in,
+  so the tape is lossless; the outline shows it joined, with `\n` `\,`
+  `\;` decoded: `DTSTART;TZID="W. Europe Standard Time": "20261207T093000"`.
+- Findings beyond balance (an END that skips an open component leaves it
+  unclosed; one with no BEGIN is an orphan): LF-only line ends (one
+  finding, counted), a fold that splits a UTF-8 character, UTF-8 read as
+  Latin-1 upstream (`Ã«` for `ë`), a line without `:`.
+- `tdump --report` (any language): the lossless check and every finding
+  with its line; for ics also components, properties, folds continued
+  with a space or a tab, line ends and the longest line in octets.
+- Why: Outlook exports fold long lines (its `UID`s) with a **tab**, which
+  RFC 5545 allows but importers may not handle; the report makes that
+  visible. Checked on a real Outlook export kept out of the repo (lossless,
+  15 tab folds, one mis-decoded `ë`). `samples/sample.ics` is synthetic,
+  CRLF with space and tab folds; `.gitattributes` keeps `.ics`/`.vcf` bytes
+  exact.
 
 ## v0.13.0 · 2026-12-01
 
