@@ -914,6 +914,7 @@ class UniLexer {
     let prevBlank = true;   // the previous line was blank (or none)
     let rawBlank = false;   // … and blank outside any quote too (ends quotes)
     let lineQ = 0;          // '>' marks seen so far on this line
+    let qBase = 0;          // the column after this line's last '>' (and its space)
 
     const ws = (from, to) => {
       if (to > from) this._emitWs((tg, lx, of, d) => emit(tg, KLASS.WS, lx, of, d), src, from, to, depth);
@@ -1388,7 +1389,7 @@ class UniLexer {
     // resumes. Re-entered for the rest of a list-item line.
     const block = (cs, ce, next, col) => {
       const content = src.slice(cs, ce);
-      const small = col - baseFor(col) <= 3;                     // block indent, item-relative
+      const small = col - Math.max(baseFor(col), qBase) <= 3;    // block indent, item- or quote-relative
       if (small && src.charCodeAt(cs) === 0x3E) return quoteLine(cs, ce, next, col);
 
       // what this line is decides which lists it ends (a lazy text line
@@ -1781,6 +1782,10 @@ class UniLexer {
         if (deeper !== undefined) closeDownTo(r, deeper);
       }
       if (r >= ce) { prevBlank = true; return ce; }              // '>' alone: blank inside the quote
+      // the quote's content starts after '>' and one optional space: a
+      // block's indent is measured from there ('> > >', '   > # Foo')
+      const sp = src.charCodeAt(cs + 1);
+      qBase = col + 1 + (sp === 0x20 || sp === 0x09 ? 1 : 0);
       return block(r, ce, next, col + colOf(src.slice(cs, r)));
     };
 
@@ -1801,6 +1806,7 @@ class UniLexer {
       // open quotes end at a blank line, or at a line without '>' that is
       // not a lazy continuation of their paragraph
       lineQ = 0;
+      qBase = 0;
       const q = quotesOpen();
       if (q.length && (rawBlank || (content[0] !== '>' && (prevBlank || LAZY_STOP.test(content) || THEMATIC.test(content))))) closeDownTo(cs, q[0]);
       rawBlank = false;

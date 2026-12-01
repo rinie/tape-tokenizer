@@ -23,12 +23,9 @@ export const KNOWN = {
   // gaps
   115: 'gap: indented code right after a heading, no blank line',
   175: 'gap: an unclosed <div> in a list item swallows the next item',
-  230: 'gap: a quote marker indented 1–3 spaces',
   236: 'gap: indented code inside a block quote',
-  250: 'gap: spaced nested quote markers (> > >)',
   251: 'gap: lazy continuation with fewer > marks',
   252: 'gap: indented code inside a block quote',
-  259: 'gap: a quote marker indented 1–3 spaces',
   285: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
   304: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
   367: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
