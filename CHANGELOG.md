@@ -36,7 +36,19 @@ named by their first key (#93), setext headings (#95), and simple and
 multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
 list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
-blocks (#102), cut as **v0.12.0**.
+blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
+hidden.
+
+## Unreleased — qmd: ATX closing hashes
+
+- Pandoc's manual writes its headings as `### Bullet lists ###`; the
+  closing run stayed in the title (`"Bullet lists ###"`). A closing `#`
+  run after a space is now punct, hidden like a setext underline, as in
+  Pandoc and CommonMark. `C#` and `\#` keep theirs; a title of only `#`s
+  is empty.
+- Found by running Pandoc's `MANUAL.txt` (8,317 lines, lossless, no
+  findings): 109 of its headings change. None of the 24 real Quarto
+  pages change.
 
 ## v0.12.0 · 2026-12-01
 

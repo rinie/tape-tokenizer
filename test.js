@@ -438,6 +438,16 @@ test('qmd: line blocks — "| " lines are a lineblock, a leading space continues
   assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
 });
 
+test('qmd: an ATX closing # run is punct, not title text', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // '### Notes ###' (Pandoc's manual style); trailing spaces after it too
+  assert.equal(view('## Notes ##\n\n### Sub ###  \n'), 'h2 ~ "Notes" h3 ~ "Sub" ~ ~');
+  // no space before it: title text ('C#', '\\#'); a title of only #s is empty
+  assert.equal(view('# C# and \\#\n\n## ##\n'), 'h1 ~ "C# and \\\\#" h2 ~ ~ ~');
+  const src = '## Notes ##  \n## ##\n# C#\n';
+  assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
+});
+
 test('qmd: fancy list markers — letters, roman, (n), #., (@) open ol; a style change starts a new one', () => {
   const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
   // a. list with a nested roman one, its sibling continues after it
