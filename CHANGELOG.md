@@ -44,9 +44,22 @@ needing a blank line after a paragraph (#109), indented code in quotes
 and after headings (#110), fewer > marks continuing a quoted paragraph
 (#111), and an HTML block in a list item ending with it (#112), cut as
 **v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
-(#114), and a MIME email mode.
+(#114), and a MIME email mode (#115), cut as **v0.14.0**.
 
-## Unreleased — eml: MIME email mode
+## v0.14.0 · 2026-12-01
+
+Two new languages beside the code and markup modes, after v0.13.0
+through #115: **iCalendar/vCard** (`.ics`, `.vcf`) and **MIME email**
+(`.eml`, `.mht`). Both are line formats with folded lines and named
+structure — `BEGIN`/`END` components, multiparts declared by their
+`boundary=` — and go onto the tape losslessly, folds included, while the
+outline shows them joined and decoded. `tdump --report` (any language)
+prints the lossless check and every finding with its line, plus a
+summary for ics (components, folds by space or tab, line ends) and eml
+(bodies by type, nesting, attachments). A seeded fuzz of both modes runs
+in the tests.
+
+## PR #115 — eml: MIME email mode · 2026-12-01
 
 - A new `eml` mode (`.eml`, `.mht`, `.mhtml`). An entity — the message or
   a part — is header fields, a blank line, a body. A header field is an
