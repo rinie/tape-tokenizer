@@ -406,11 +406,22 @@ test('qmd: setext headings — === is h1, --- is h2, sections like ATX', () => {
   // a paragraph (one or more lines) over the underline; the underline is hidden
   assert.deepEqual(view('Title\n=====\n\nIntro.\n\nSub\npart two\n--\n\nbody\n\n# Next\n'),
     ['h1 ~', '  "Title"', '  "Intro."', '  h2 ~', '    "Sub"', '    "part two"', '    "body"', '  ~', '~', 'h1 ~', '  "Next"', '~']);
-  // not underlines: a spaced thematic break, ***, and --- under a list item
+  // not underlines: a spaced thematic break, ***, and --- after a list item
   assert.deepEqual(view('Text\n- - -\n\nText\n***\n'), ['"Text"', '"- - -"', '"Text"', '"***"']);
   assert.ok(!view('- a\n---\n').some((x) => /h\d/.test(x)));
   const t = new UniLexer().tokenizeQmd('A\n===\nB\n---\n');
   assert.equal(t.reconstruct(), 'A\n===\nB\n---\n');
+});
+
+test('qmd: a thematic break after a list item ends the list, it is not lazy text', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // CommonMark / Pandoc: '- foo' then '---' is a list then a rule
+  assert.equal(view('- foo\n---\n\nbar\n'), 'ul ~ li ~ "foo" ~ ~ "---" "bar"');
+  assert.equal(view('- a\n\n  b\n***\n'), 'ul ~ li ~ "a" "b" ~ ~ "***"');
+  // at the item's content column it stays inside the item
+  assert.equal(view('- foo\n\n  ---\n'), 'ul ~ li ~ "foo" "---" ~ ~');
+  const src = '- foo\n---\n';
+  assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
 });
 
 test('qmd: fancy list markers — letters, roman, (n), #., (@) open ol; a style change starts a new one', () => {

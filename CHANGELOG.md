@@ -34,7 +34,17 @@ format (#84), and table captions (#86), cut as **v0.10.0**. After it,
 raw HTML blocks (#89), ESLint 10 with CI (#91), attribute-only divs
 named by their first key (#93), setext headings (#95), and simple and
 multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
-list markers (#98), and fence bodies in list items shown dedented (#99).
+list markers (#98), and fence bodies in list items shown dedented (#99), and a thematic break
+after a list item ending the list.
+
+## Unreleased — qmd: a thematic break after a list item ends the list
+
+- A `---` (or `***`, `___`) right after a list item, at the list's own
+  column, was read as lazy text and stayed inside the item. CommonMark
+  and Pandoc read it as a thematic break that closes the list; it now
+  ends the list like any other block start. At the item's content
+  column (`  ---`) it is still the item's.
+- None of the 24 real pages change.
 
 ## PR #99 — tdump: qmd text labels dedented · 2026-11-30
 
