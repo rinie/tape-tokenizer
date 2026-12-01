@@ -210,7 +210,8 @@ ride on layer 2.
 - [`docs/tape-parser-design-decisions.md`](docs/tape-parser-design-decisions.md)
   — the living design spine: philosophy (Postel's Law + Chesterton's Fence), the
   recognition taxonomy (§2a), and future directions (§13: def/use, value/index,
-  structure-aware merge).
+  structure-aware merge; §13g: formats on the list — EXIF, PNG, PDF, tar, and
+  follow-ups to the ics, eml and zip modes).
 - [`docs/lexical-tables-findings.md`](docs/lexical-tables-findings.md) — what
   validating tables against real files revealed (harvested-table holes, the
   `<…>` include hazard, the resolved JS regex hole).
