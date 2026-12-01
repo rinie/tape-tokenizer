@@ -193,8 +193,19 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
                      structure], iCalendar/vCard, MIME email, zip, JPEG and
-                     TIFF with EXIF, PNG [binary, read as latin1] — Python/YAML via the indentation
-                     bracket family :{ }: )
+                     TIFF with EXIF, PNG [binary, read as latin1] —
+                     Python/YAML via the indentation bracket family :{ }: );
+                     the code languages live here, the document and binary
+                     formats in formats/
+tape-defs.js         the tape's shared vocabulary: classes, structural tag
+                     bytes, tag byte → class tables (unilexer + formats/)
+formats/             one module per document or binary format — qmd, ics,
+                     eml, zip, image (jpeg/tiff/png): the tokenizer (a
+                     UniLexer method), and beside it <name>.view.js, how
+                     tdump shows it (outline lines, --report checks and
+                     summary)
+bytes.js             reading binary data held as latin1: byte readers,
+                     CRC-32, a bytes label for outlines
 valuetape.js         §13b spike (historical; superseded by unilexer.js)
 mergegate.js         §13c spike: scanner as a structure-aware merge gate
 sfdiff.js            subforest diff — compare versions as whole top-level units

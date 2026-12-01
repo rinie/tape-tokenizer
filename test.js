@@ -10,6 +10,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
+import { crc32 } from './bytes.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
@@ -846,8 +847,6 @@ test('tdump --report eml: bodies, nesting, attachments, line ends', () => {
 });
 
 // a minimal zip writer for the zip tests: [{ name, data, method: 0|8, descriptor }]
-const CRC_T = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-const crc32 = (buf) => { let c = 0xFFFFFFFF; for (const b of buf) c = CRC_T[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
 function makeZip(entries, comment = '') {
   const parts = [];
   const dir = [];
@@ -1022,6 +1021,14 @@ test('jpeg: findings — cut off, stray bytes, offsets out of range, loops, over
   assert.deepEqual(imageKinds(Buffer.concat([j.subarray(0, dqt), Buffer.from('xx'), j.subarray(dqt)])), ['not-a-marker']);
   assert.deepEqual(imageKinds(Buffer.concat([j, Buffer.from('junk')])), ['trailing-bytes']);
   assert.deepEqual(imageKinds(Buffer.concat([Buffer.from('junk'), j])), ['leading-bytes']);
+  // the photo's Orientation is IFD0's: one only in IFD1 (the thumbnail's, as
+  // some rotating tools leave it) is shown apart, never as the photo's
+  const moved = Buffer.from(j);
+  moved.writeUInt16BE(0x0113, 46);                                              // IFD0's Orientation → an unknown tag
+  moved.writeUInt16BE(0x0112, moved.indexOf(Buffer.from([1, 3, 0, 3, 0, 0, 0, 1])));   // IFD1's Compression (6) → Orientation
+  const rm = reportView(moved.toString('latin1'), 'jpeg');
+  assert.doesNotMatch(rm, /^ {2}Orientation:/m);
+  assert.match(rm, /^ {2}IFD1 Orientation: 6 \(rotate 90 CW\) \(the thumbnail's, not the main image's\)$/m);
   // a second image straight after the first (a multi-picture file) is an image, not trailing bytes
   assert.deepEqual(imageKinds(Buffer.concat([j, j])), []);
   assert.match(reportView(Buffer.concat([j, j]).toString('latin1'), 'jpeg'), /images: 2 \(/);
@@ -1087,6 +1094,8 @@ test('png: findings — cut off, CRCs, chunk order, image data size', () => {
   assert.deepEqual(k(pngJoin(c)), []);
   assert.deepEqual(k(b.subarray(0, 300)), ['unclosed-tag', 'data-does-not-inflate', 'chunk-cut-off']);
   const flip = Buffer.from(b); flip[20] ^= 1;
+  // a CRC is the tokenizer's own finding (no decompression needed)
+  assert.deepEqual(new UniLexer().tokenizePng(flip.toString('latin1')).repairMap().map((f) => f.kind), ['crc-mismatch']);
   assert.deepEqual(k(flip), ['crc-mismatch', 'image-data-size']);
   assert.deepEqual(k(Buffer.concat([b, Buffer.from('junk')])), ['trailing-bytes']);
   assert.deepEqual(k(Buffer.concat([Buffer.from('junk'), b])), ['leading-bytes']);

@@ -46,9 +46,34 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 **v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
 (#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
 the first binary format: zip (#117), the format ideas written down
-(#118), JPEG/TIFF with their EXIF (#119), and PNG.
+(#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
+split into modules of their own.
 
-## Unreleased — png: chunks, CRCs, the image data
+## Unreleased — refactor: formats/ and their views
+
+- The tape's vocabulary (classes, tag bytes, class tables) moved from
+  unilexer.js to `tape-defs.js`; the document and binary formats (qmd,
+  ics, eml, zip, image) to `formats/<name>.js` — still UniLexer methods,
+  so every caller is unchanged. unilexer.js is down from 3,659 lines to
+  about 1,660 (the code languages).
+- Each format's view moved out of tdump into `formats/<name>.view.js`:
+  `line()` for the outline, `report()` for what `--report` adds. tdump
+  keeps the generic outline and report and a table of views.
+- `bytes.js`: the byte readers, CRC-32 and bytes label the binary formats,
+  their views and the tests had each copied.
+- PNG's chunk CRCs are now the tokenizer's own findings (`repairMap()`),
+  not only `--report`'s; zip's CRCs and PNG's image data still need
+  decompression and stay in the view.
+- Fix: `--report`'s Orientation is the main image's (IFD0). An
+  Orientation only in IFD1 (the thumbnail's — some rotating tools leave a
+  stale one there) is shown apart, and only when it disagrees with the
+  main image's.
+- Checked against main: every sample's report, outline, C-like outline
+  and full dump identical; 400 real PNGs identical; 96 real photos
+  identical except the Orientation line of the 18 a tool had rewritten.
+  2 new assertions (the Orientation rule, the PNG CRC finding).
+
+## PR #120 — png: chunks, CRCs, the image data · 2026-12-01
 
 - New `png` mode (`tokenizePng`, `.png`, `.apng`), read as bytes:
   `png { … }` from the signature, closed by the IEND chunk; each chunk an
