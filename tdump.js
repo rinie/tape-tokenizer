@@ -264,8 +264,11 @@ function clikeLabel(u, t, unmatched, html = false, decode = true, unindent = fal
     // it. A trailing space on the same line ("Intro with ") stays.
     let txt = lex.replace(/\s*[\r\n]\s*$/, '');
     if (unindent && txt.includes('\n')) {
+      // the first line's indent counts when only whitespace precedes it
+      // (not a quote's '>' marks, which its other lines carry themselves)
       const off = u.offsetOf(t);
-      txt = dedent(txt, off - (u.src.lastIndexOf('\n', off - 1) + 1));
+      const lead = u.src.slice(u.src.lastIndexOf('\n', off - 1) + 1, off);
+      txt = dedent(txt, /^[ \t]*$/.test(lead) ? lead.length : 0);
     }
     // qmd: no decoding — a code cell's body is code
     if (decode && !(html && inRawText(u, t))) txt = decodeEntities(txt, html);

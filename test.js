@@ -706,6 +706,22 @@ test('qmd: a list marker right under paragraph text is text (Pandoc needs a blan
   assert.equal(view('> - foo\n- bar\n'), 'blockquote ~ ul ~ li ~ "foo" ~ ~ ~ ul ~ li ~ "bar" ~ ~');
 });
 
+test('qmd: indented code in a block quote, and right after a heading or code', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // 4 columns past '> ' is code; its lines carry their '>' marks; a line
+  // without them ends the quote (code does not continue lazily)
+  assert.equal(view('>     code\n>     more\n\n>    not code\n'),
+    'blockquote ~ code ~ "code\\n> more" ~ ~ blockquote ~ "not code" ~');
+  assert.equal(view('>     foo\n    bar\n'), 'blockquote ~ code ~ "foo" ~ ~ code ~ "bar" ~');
+  // no blank line needed after a heading or code; a setext heading may follow
+  assert.equal(view('# H\n    foo\nNext\n----\n    bar\n'),
+    'h1 ~ "H" code ~ "foo" ~ h2 ~ "Next" code ~ "bar" ~ ~ ~');
+  // still a paragraph's continuation after text
+  assert.equal(view('text\n    more\n'), '"text" "more"');
+  // a quote's '>' marks may move: columns count from its first line
+  assert.equal(view('   > > 1.  one\n>>\n>>     two\n'), 'blockquote ~ blockquote ~ ol ~ li ~ "one" "two" ~ ~ ~ ~');
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);
