@@ -36,16 +36,30 @@ named by their first key (#93), setext headings (#95), and simple and
 multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
 list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
-blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
-hidden (#104), indented code labels dedented (#105), a CommonMark
-spec conformance harness (#106), a heading in a list item ending
-with the item (#107), spaced nested and indented quote
-markers (#108), a list needing a blank line after a
-paragraph (#109), indented code in quotes and after
-headings (#110), fewer > marks continuing a quoted
-paragraph (#111), and an HTML block in a list item ending with it.
+blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes hidden
+(#104), indented code labels dedented (#105), a CommonMark spec
+conformance harness (#106), a heading in a list item ending with the
+item (#107), spaced nested and indented quote markers (#108), a list
+needing a blank line after a paragraph (#109), indented code in quotes
+and after headings (#110), fewer > marks continuing a quoted paragraph
+(#111), and an HTML block in a list item ending with it (#112), cut as
+**v0.13.0**.
 
-## Unreleased — qmd: an HTML block in a list item ends with the item
+## v0.13.0 · 2026-12-01
+
+qmd after v0.12.0, through #112: ATX closing hashes hidden, indented
+code labels read from the code's column, and a **CommonMark spec
+conformance harness** (`conformance/commonmark.js`, 652 examples, pinned
+by a test) with the structure fixes it found — a heading or an HTML
+block in a list item ending with the item, spaced nested and indented
+quote markers, Pandoc's blank line before a list, indented code in
+quotes and after headings, and lazy quoted paragraphs with fewer `>`.
+All 652 examples are lossless and 640 match the expected block
+structure; the other 12 follow Pandoc (6) or are edges (6). The 24 real
+Quarto pages and Pandoc's manual (8,317 lines) go onto the tape
+losslessly with no findings.
+
+## PR #112 — qmd: an HTML block in a list item ends with the item · 2026-12-01
 
 - `- <div>` then `- foo` nested the second item inside the div: an HTML
   element opened in a list item never ended, since lists never end an
