@@ -1,0 +1,52 @@
+From: Jane Doe <jane.doe@example.com>
+To: Richard Roe <richard.roe@example.com>,
+ Orders team <orders@example.com>
+Subject: =?UTF-8?Q?Orders_report_=E2=80=93_Belgi=C3=AB?=
+Date: Tue, 01 Dec 2026 09:00:00 +0100
+Message-ID: <sample-1@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="==outer=="
+
+This is a multi-part message in MIME format.
+
+--==outer==
+Content-Type: multipart/alternative; boundary="inner-b"
+
+--inner-b
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+Hi Richard,
+
+The totals for Belgi=C3=AB are in the attachment; rounding is per order, no=
+t per line.
+
+Jane
+
+--inner-b
+Content-Type: text/html; charset=UTF-8
+
+<p>Hi Richard,</p>
+<p>The totals for Belgi&euml; are in the attachment.</p>
+
+--inner-b--
+
+--==outer==
+Content-Type: text/csv; name="totals.csv"
+Content-Disposition: attachment; filename="totals.csv"
+Content-Transfer-Encoding: base64
+
+SWQsQW1vdW50CjEsMTAuMDAKMiwyNS41MAo=
+
+--==outer==
+Content-Type: message/rfc822
+
+From: Orders bot <bot@example.com>
+Subject: Export finished
+Content-Type: text/plain
+
+The ledger export finished at 08:55.
+
+--==outer==--
+
+Epilogue: ignored by mail readers.
