@@ -233,12 +233,15 @@ function skipAttributes(u, n, t) {
 // the view never claims a close that is not in the source. Everything else
 // (declarations, other languages) is unchanged.
 // the lines of s less their common indent (blank lines don't count): a
-// code body fenced inside a list item shows from its fence's column
-function dedent(s) {
+// code body fenced inside a list item shows from its fence's column. col
+// is the column s starts at — an indented code body's text starts after
+// its first line's indent, which still counts
+function dedent(s, col = 0) {
   const lines = s.split('\n');
+  lines[0] = ' '.repeat(col) + lines[0];
   const inds = lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)[0].length);
   const n = inds.length ? Math.min(...inds) : 0;
-  return n ? lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)[0].length))).join('\n') : s;
+  return lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)[0].length))).join('\n');
 }
 
 function clikeLabel(u, t, unmatched, html = false, decode = true, unindent = false) {
@@ -260,7 +263,10 @@ function clikeLabel(u, t, unmatched, html = false, decode = true, unindent = fal
     // kept by text before an omitted end tag) is layout, not content: drop
     // it. A trailing space on the same line ("Intro with ") stays.
     let txt = lex.replace(/\s*[\r\n]\s*$/, '');
-    if (unindent && txt.includes('\n')) txt = dedent(txt);
+    if (unindent && txt.includes('\n')) {
+      const off = u.offsetOf(t);
+      txt = dedent(txt, off - (u.src.lastIndexOf('\n', off - 1) + 1));
+    }
     // qmd: no decoding — a code cell's body is code
     if (decode && !(html && inRawText(u, t))) txt = decodeEntities(txt, html);
     return JSON.stringify(txt.length > 60 ? txt.slice(0, 60) + '…' : txt);

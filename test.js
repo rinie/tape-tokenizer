@@ -374,7 +374,8 @@ test('qmd: indented code after a blank line; footnotes hold indented blocks', ()
   const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1);
   // 4+ columns after a blank line is code (blank lines inside, not trailing);
   // without the blank line it continues the paragraph
-  assert.deepEqual(view('text\n\n    a\n\n    b\n\nafter\n'), ['"text"', 'code ~', '  "a\\n\\n    b"', '~', '"after"']);
+  // (the label drops the 4-column indent from every line, not just the first)
+  assert.deepEqual(view('text\n\n    a\n\n    b\n\nafter\n'), ['"text"', 'code ~', '  "a\\n\\nb"', '~', '"after"']);
   assert.deepEqual(view('text\n    more\n'), ['"text"', '"more"']);
   // inside a list item, measured from its content column
   assert.deepEqual(qmdTags('- a\n\n      code\n').out, ['{ ul', '{ li', '{ code', '~ code', '~ li', '~ ul']);
@@ -468,6 +469,10 @@ test('tdump --outline --clike qmd: a fence body in a list item shows from its fe
   // the tape keeps every byte; only the label is dedented
   const src = '1.  x\n\n    ```yaml\n    a:\n      b: 1\n    ```\n';
   assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
+  // indented code: its text starts after the first line's indent, which
+  // still counts — every line reads from the code's column, nesting kept
+  assert.deepEqual(view('Text:\n\n    | one\n    |   two\n'), ['"Text:"', 'code ~', '"| one\\n|   two"', '~']);
+  assert.deepEqual(view('- item\n\n        a\n          b\n'), ['ul ~', 'li ~', '"item"', 'code ~', '"a\\n  b"', '~', '~', '~']);
 });
 
 test('qmd: simple and multiline tables — columns from dash runs, the [ [ cells ] ] layout', () => {
