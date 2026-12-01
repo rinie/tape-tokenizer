@@ -26,14 +26,13 @@ export const KNOWN = {
   236: 'gap: indented code inside a block quote',
   251: 'gap: lazy continuation with fewer > marks',
   252: 'gap: indented code inside a block quote',
-  285: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
-  304: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
-  367: 'gap: a list starting mid-paragraph (Pandoc needs a blank line)',
   // Pandoc
   96: 'pandoc: a leading --- opens YAML front matter',
   98: 'pandoc: a leading --- opens YAML front matter',
   161: 'pandoc: an HTML block ends with its tag line, Markdown after it',
   301: 'pandoc: a new bullet character continues the list',
+  303: 'pandoc: a list needs a blank line before it (no lists_without_preceding_blankline)',
+  305: 'pandoc: a list needs a blank line before it (no lists_without_preceding_blankline)',
   // edges
   6: 'edge: tabs after a quote marker make indented code',
   7: 'edge: tabs after a list marker make indented code',
