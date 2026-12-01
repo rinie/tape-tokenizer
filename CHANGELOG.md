@@ -42,9 +42,22 @@ spec conformance harness (#106), a heading in a list item ending
 with the item (#107), spaced nested and indented quote
 markers (#108), a list needing a blank line after a
 paragraph (#109), indented code in quotes and after
-headings (#110), and fewer > marks continuing a quoted paragraph.
+headings (#110), fewer > marks continuing a quoted
+paragraph (#111), and an HTML block in a list item ending with it.
 
-## Unreleased — qmd: fewer > marks continue a quoted paragraph
+## Unreleased — qmd: an HTML block in a list item ends with the item
+
+- `- <div>` then `- foo` nested the second item inside the div: an HTML
+  element opened in a list item never ended, since lists never end an
+  element. Like a heading's section (#107), it now ends with its item:
+  an optional-end element with `~`, one that needs its end tag left
+  unclosed and reported, as at EOF. A div closed inside its item is
+  unchanged.
+- CommonMark #175 now matches (640 of 652). No gaps are left in the
+  spec's known differences: 6 follow Pandoc, 6 are edges. The 24 real
+  pages and Pandoc's manual are unchanged.
+
+## PR #111 — qmd: fewer > marks continue a quoted paragraph · 2026-12-01
 
 - `>>> foo` then `> bar` closed the two inner quotes, so `bar` left the
   paragraph it continues. A line's last `>` now keeps deeper quotes open
