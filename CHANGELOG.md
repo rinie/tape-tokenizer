@@ -39,9 +39,24 @@ a thematic break after a list item ending the list (#101), and line
 blocks (#102), cut as **v0.12.0**. After it, ATX closing hashes
 hidden (#104), indented code labels dedented (#105), a CommonMark
 spec conformance harness (#106), a heading in a list item ending
-with the item (#107), and spaced nested and indented quote markers.
+with the item (#107), spaced nested and indented quote
+markers (#108), and a list needing a blank line after a paragraph.
 
-## Unreleased — qmd: spaced nested and indented quote markers
+## Unreleased — qmd: a list needs a blank line after a paragraph
+
+- A list marker right under paragraph text opened a list: `…my house is`
+  over `14.  The number…`, or a display-math line starting `+ \mathrm`
+  in cross-references.qmd (a `ul` in the middle of an equation).
+  Pandoc needs a blank line before a list (`lists_without_preceding_blankline`
+  is off by default), so outside a list such a line is now paragraph text.
+  After a blank line, a heading or a rule, and inside a list (a nested
+  sublist, a sibling item) it is a list as before.
+- CommonMark #285, #304 and #367 now match; #303 and #305, where
+  CommonMark lets a list interrupt a paragraph, join the Pandoc
+  differences (634 of 652). One label set changes on one real page
+  (the equation above); Pandoc's manual is unchanged.
+
+## PR #108 — qmd: spaced nested and indented quote markers · 2026-12-01
 
 - `> > > foo` gave two quotes and the text `"> foo"`, and a quote
   indented one to three spaces (`   > # Foo`) lost its heading: a

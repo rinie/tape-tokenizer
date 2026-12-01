@@ -1144,6 +1144,7 @@ class UniLexer {
     const DD_MARK = /^([:~])([ \t]+)(?=\S)/;
     let termJust = false;   // the last block line was a dt (blank lines between are fine)
     let tableJust = false;  // … or a pipe/grid table: ': caption' may follow
+    let paraJust = false;   // … or paragraph text: a list marker under it is text
 
     // raw HTML blocks: a line starting with a block-level tag (CommonMark's
     // HTML block names) or <script>/<style>/<pre>/<textarea>. Its block-level
@@ -1395,9 +1396,14 @@ class UniLexer {
       // what this line is decides which lists it ends (a lazy text line
       // continues the item's paragraph)
       // a fancy marker only after a blank line or inside a list (Pandoc:
-      // 'a) foo' in the middle of a paragraph is text)
-      const mk0 = small && !THEMATIC.test(content) && (LIST_MARKER.exec(content) ||
-        ((prevBlank || stack.some((e) => e.kind === 'item' || e.kind === 'list')) && fancyMarker(content)));
+      // 'a) foo' in the middle of a paragraph is text); any marker right
+      // under paragraph text outside a list is text too ('…my house is' /
+      // '14.  The number…') — Pandoc needs a blank line before a list
+      const inList = stack.some((e) => e.kind === 'item' || e.kind === 'list');
+      const afterPara = paraJust;
+      paraJust = false;
+      const mk0 = small && !THEMATIC.test(content) && ((!afterPara || prevBlank || inList) && LIST_MARKER.exec(content) ||
+        ((prevBlank || inList) && fancyMarker(content)));
       const mk = mk0 ? (/^[-*+]$/.test(mk0[1]) ? { m: mk0, type: 'ul' } : { m: mk0, type: 'ol', style: olStyle(mk0[1], col) }) : null;
       const nextLine = next < len ? src.slice(next, lineAt(next).ce).trim() : '';
       const tableHead = small && !mk && content.includes('|') && nextLine.includes('|') && TABLE_DELIM.test(nextLine);
@@ -1760,6 +1766,7 @@ class UniLexer {
         return lastCe;
       }
       inline(cs, ce);
+      paraJust = !hr;                                            // a rule is not a paragraph
       return ce;
     };
 
@@ -1808,7 +1815,10 @@ class UniLexer {
       lineQ = 0;
       qBase = 0;
       const q = quotesOpen();
-      if (q.length && (rawBlank || (content[0] !== '>' && (prevBlank || LAZY_STOP.test(content) || THEMATIC.test(content))))) closeDownTo(cs, q[0]);
+      if (q.length && (rawBlank || (content[0] !== '>' && (prevBlank || LAZY_STOP.test(content) || THEMATIC.test(content))))) {
+        closeDownTo(cs, q[0]);
+        paraJust = false;                                        // its paragraph ended with it
+      }
       rawBlank = false;
       i = block(cs, ce, next, colOf(line.slice(0, ind)));
     }

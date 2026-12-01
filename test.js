@@ -692,6 +692,20 @@ test('qmd: quote markers — spaced nested > > >, a quote indented 1–3 spaces'
   assert.equal(view('   > > 1.  one\n'), 'blockquote ~ blockquote ~ ol ~ li ~ "one" ~ ~ ~ ~');
 });
 
+test('qmd: a list marker right under paragraph text is text (Pandoc needs a blank line)', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // mid-paragraph: '14.' / '+ ' (a display-math line) / an empty '*' stay text
+  assert.equal(view('my house is\n14. The number\n'), '"my house is" "14. The number"');
+  assert.equal(view('$$\nx\n+ y\n$$\n'), '"$$" "x" "+ y" "$$"');
+  // after a blank line, a heading or a rule, and inside a list, it is a list
+  assert.equal(view('Foo\n\n- bar\n'), '"Foo" ul ~ li ~ "bar" ~ ~');
+  assert.equal(view('# H\n- a\n'), 'h1 ~ "H" ul ~ li ~ "a" ~ ~ ~');
+  assert.equal(view('- a\n  - b\n'), 'ul ~ li ~ "a" ul ~ li ~ "b" ~ ~ ~ ~');
+  assert.equal(view('- foo\n***\n- bar\n'), 'ul ~ li ~ "foo" ~ ~ "***" ul ~ li ~ "bar" ~ ~');
+  // a quote that closes takes its paragraph with it
+  assert.equal(view('> - foo\n- bar\n'), 'blockquote ~ ul ~ li ~ "foo" ~ ~ ~ ul ~ li ~ "bar" ~ ~');
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);
