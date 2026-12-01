@@ -36,9 +36,19 @@ named by their first key (#93), setext headings (#95), and simple and
 multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
 list markers (#98), fence bodies in list items shown dedented (#99),
 a thematic break after a list item ending the list (#101), and line
-blocks.
+blocks (#102), cut as **v0.12.0**.
 
-## Unreleased — qmd: line blocks
+## v0.12.0 · 2026-12-01
+
+qmd after v0.11.0, through #102: Pandoc's fancy list markers (`a.`,
+`iv.`, `(1)`, `#.`, `(@)`) as `ol`, with a change of style starting a new
+list; fence bodies in list items shown from their fence column; a
+thematic break after a list item ending the list; and line blocks as
+`lineblock ~`. All 24 real Quarto pages go onto the tape losslessly with
+no findings; the one known gap left is block content inside grid-table
+cells.
+
+## PR #102 — qmd: line blocks · 2026-12-01
 
 - Pandoc's line blocks — `| ` lines that keep their line breaks, for
   addresses and verse — came out as text. They now open
