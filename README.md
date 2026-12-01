@@ -43,6 +43,15 @@ grammared into an AST.
   joined. `tdump --report` says what an importer will meet: unclosed or
   orphan components, LF-only line ends, a fold that splits a character,
   UTF-8 read as Latin-1 upstream, and how the lines were folded.
+- **MIME email (`.eml`, `.mht`).** Header fields are elements like ics
+  properties; a multipart's `boundary=` declares its delimiter lines, so
+  `multipart/mixed { … }` closes at `--boundary--` and each part is
+  `part ~ … ~`, nested as deep as the mail goes; a forwarded
+  `message/rfc822` is parsed as a mail of its own. The outline decodes
+  encoded-word headers and quoted-printable bodies and shows an
+  attachment as its type, name and size; `--report` adds a multipart
+  with no close delimiter, a missing or unused boundary, a bad header
+  line and over-long lines.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -96,6 +105,11 @@ node tdump.js --outline 99 --clike samples\sample.ics
 node tdump.js --report samples\sample.ics
                                 :: findings with lines, plus components, folds
                                 :: (space or tab), line ends, longest line
+node tdump.js --outline 99 --clike samples\sample.eml
+                                :: email: Subject: "…" decoded, multipart/mixed { part ~
+                                :: … ~ }, text/csv "totals.csv": base64, 26 bytes
+node tdump.js --report samples\sample.eml
+                                :: findings, bodies by type, nesting, attachments
 node tfreq.js src\              :: token/operator-role frequencies over a tree
 node tfind.js -u 2 "PRINT?rawJob=true" "openapi-exploration\transsmart\Transsmart APIv2.postman_collection.json"
                                 :: zoom by CONTENT instead of depth — breadcrumb of
@@ -135,7 +149,7 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      single pass; tag byte IS the mnemonic
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
-                     structure], iCalendar/vCard — Python/YAML via the indentation
+                     structure], iCalendar/vCard, MIME email — Python/YAML via the indentation
                      bracket family :{ }: )
 valuetape.js         §13b spike (historical; superseded by unilexer.js)
 mergegate.js         §13c spike: scanner as a structure-aware merge gate

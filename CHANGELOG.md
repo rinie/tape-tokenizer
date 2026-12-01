@@ -43,9 +43,36 @@ item (#107), spaced nested and indented quote markers (#108), a list
 needing a blank line after a paragraph (#109), indented code in quotes
 and after headings (#110), fewer > marks continuing a quoted paragraph
 (#111), and an HTML block in a list item ending with it (#112), cut as
-**v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`.
+**v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
+(#114), and a MIME email mode.
 
-## Unreleased — ics: iCalendar and vCard mode, tdump --report
+## Unreleased — eml: MIME email mode
+
+- A new `eml` mode (`.eml`, `.mht`, `.mhtml`). An entity — the message or
+  a part — is header fields, a blank line, a body. A header field is an
+  element like an ics property; folds stay inside its value. The body is
+  an element named by its content type, except a multipart, whose
+  `boundary=` parameter declares its delimiter lines: `--b` opens a
+  `part ~ … ~`, `--b--` closes `multipart/mixed { … }` (a real closer in
+  the source), preamble and epilogue are text, and parts nest. A
+  forwarded `message/rfc822` is parsed as a mail of its own.
+- The outline shows a header field on one line, RFC 2047 encoded words
+  decoded in `--clike` (`Subject: "Orders report – België"`), and a body
+  on one line: a preview, quoted-printable decoded in its charset, or an
+  attachment as `text/csv "totals.csv": base64, 26 bytes`.
+- Findings: a multipart with no close delimiter (unclosed; an outer
+  boundary's delimiter ends it), a multipart without a boundary or whose
+  boundary never appears, a header line that is not `Name: value`, lines
+  over RFC 5322's 998 octets. `--report` adds header fields, bodies by
+  type, multipart nesting, attachments and line ends.
+- **Setback, corrected:** a first fuzz run (20,000 random mixes) lost
+  bytes in 9: a nested multipart reusing its parent's boundary searched
+  for delimiters past the end of its part. The search now stops at the
+  entity's end; 100,000 cases pass, and a seeded fuzz of the ics and eml
+  modes joins the tests. `samples/sample.eml` is synthetic (CRLF, kept
+  exact by `.gitattributes`).
+
+## PR #114 — ics: iCalendar and vCard mode, tdump --report · 2026-12-01
 
 - A new `ics` mode (`.ics`, `.vcf`): `BEGIN:`/`END:` are linked component
   tags (`VEVENT { … }`), and each property is an element — its name, its

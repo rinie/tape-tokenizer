@@ -779,6 +779,71 @@ test('tdump --report: findings with lines; for ics the folds and line ends', () 
   assert.match(r.stdout, /line ends: CRLF 46, LF 0/);
 });
 
+test('eml: headers, nested multiparts by boundary, a forwarded message — lossless', () => {
+  const src = readFileSync('samples/sample.eml', 'utf8');
+  const u = new UniLexer().tokenizeEml(src);
+  assert.equal(u.reconstruct(), src);
+  assert.deepEqual(u.repairMap(), []);
+  const view = outlineView(src, 'eml', 99, { clike: true }).split('\n').slice(1).map((x) => x.trim());
+  // RFC 2047 words decoded, a folded header joined, QP decoded in its charset
+  assert.ok(view.includes('Subject: "Orders report – België"'));
+  assert.ok(view.includes('To: "Richard Roe <richard.roe@example.com>, Orders team <orders@e…"'));
+  assert.ok(view.some((x) => x.startsWith('text/plain: "Hi Richard, The totals for België are')));
+  // multiparts close at --b--, parts end ~ at the next delimiter
+  assert.deepEqual(view.filter((x) => /^(multipart\/\w+ \{|part ~|\}|~|message\/rfc822 ~)$/.test(x)),
+    ['multipart/mixed {', 'part ~', 'multipart/alternative {', 'part ~', '~', 'part ~', '~', '}', '~', 'part ~', '~', 'part ~', 'message/rfc822 ~', '~', '~', '}']);
+  assert.ok(view.includes('text/csv "totals.csv": base64, 26 bytes'));
+  assert.ok(view.includes('From: "Orders bot <bot@example.com>"'));
+});
+
+test('eml: findings — no close delimiter, no or unused boundary, a bad header line, long lines', () => {
+  const kinds = (s) => new UniLexer().tokenizeEml(s).repairMap().map((f) => f.kind);
+  assert.deepEqual(kinds('Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nhi\r\n'), ['unclosed-tag']);
+  assert.deepEqual(kinds('Content-Type: multipart/mixed\r\n\r\nbody\r\n'), ['boundary-missing']);
+  assert.deepEqual(kinds('Content-Type: multipart/mixed; boundary="b"\r\n\r\nno parts\r\n'), ['unclosed-tag', 'boundary-unused']);
+  assert.deepEqual(kinds('Subject: x\r\nnot a header\r\n\r\nbody\r\n'), ['bad-header-line']);
+  assert.deepEqual(kinds(`Subject: x\r\n\r\n${'a'.repeat(999)}\r\n`), ['line-over-998-octets']);
+  // an outer delimiter ends an inner multipart left open
+  const nested = 'Content-Type: multipart/mixed; boundary=o\r\n\r\n--o\r\nContent-Type: multipart/alternative; boundary=i\r\n\r\n--i\r\n\r\nx\r\n--o--\r\n';
+  assert.deepEqual(kinds(nested), ['unclosed-tag']);
+  assert.equal(new UniLexer().tokenizeEml(nested).reconstruct(), nested);
+  // a nested multipart reusing its parent's boundary stays inside its part
+  // (found by fuzzing: it reached past its end and lost bytes)
+  const same = 'Content-Type:multipart/;boundary="b"\n--b\nContent-Type:multipart/;boundary="b"\n--b\n';
+  assert.equal(new UniLexer().tokenizeEml(same).reconstruct(), same);
+  // an mbox envelope line is not a bad header
+  assert.deepEqual(kinds('From jane@example.com Tue Dec  1 09:00:00 2026\r\nSubject: x\r\n\r\nbody\r\n'), []);
+});
+
+test('ics and eml: lossless on seeded random mixes of their line kinds', () => {
+  let seed = 12345;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const cases = {
+    tokenizeIcs: ['BEGIN:VCALENDAR\r\n', 'END:VCALENDAR\r\n', 'BEGIN:VEVENT\r\n', 'END:VEVENT\r\n', 'UID:abc\r\n', '\tdef\r\n', ' x\r\n',
+      'X;A="b,c":v\r\n', 'bad\r\n', '\n', '\r', ';', ':', '\r\n'],
+    tokenizeEml: ['Content-Type: multipart/mixed; boundary=a\r\n', 'Content-Type: multipart/alternative; boundary="b"\r\n',
+      'Content-Type: message/rfc822\r\n', 'Subject: x\r\n', ' folded\r\n', '\r\n', '\n', '--a\r\n', '--a--\r\n', '--b\r\n', '--b--',
+      'text\r\n', 'From x\r\n', ':\r\n', '\r', '--', 'Content-Type:multipart/;boundary="b"\n', '--b\n'],
+  };
+  for (const [mode, parts] of Object.entries(cases)) {
+    for (let n = 0; n < 3000; n++) {
+      let s = '';
+      for (let k = 1 + rnd(14); k > 0; k--) s += parts[rnd(parts.length)];
+      assert.equal(new UniLexer()[mode](s).reconstruct(), s, `${mode} ${JSON.stringify(s)}`);
+    }
+  }
+});
+
+test('tdump --report eml: bodies, nesting, attachments, line ends', () => {
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.eml'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /lossless PASS/);
+  assert.match(r.stdout, /bodies: text\/plain 2, text\/html 1, text\/csv 1/);
+  assert.match(r.stdout, /multipart nesting: 2/);
+  assert.match(r.stdout, /attachments:\n {4}text\/csv "totals.csv": base64, 26 bytes\n/);
+  assert.match(r.stdout, /line ends: CRLF 52, LF 0/);
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);
