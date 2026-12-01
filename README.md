@@ -130,6 +130,8 @@ sfdiff.js            subforest diff — compare versions as whole top-level unit
 tokenizer.js         the original flat value-token tape (historical; demo-only)
 token-tags.js        the mnemonic tag-byte scheme (shared by unilexer + tokenizer)
 version.js           the one version string (read from package.json)
+conformance/         qmd mode against the 652 CommonMark spec examples
+                     (node conformance/commonmark.js; test.js pins it)
 demos/               runnable demos for each piece (node demos/demo-*.js)
 samples/             real files used for validation (incl. a C TextMate grammar)
 openapi-exploration/ real-world OpenAPI/API specs (AGV services, a Transsmart
@@ -181,10 +183,14 @@ dependencies (Node 22+; `package.json` marks the `.js` files as ESM).
 `npm run lint` runs ESLint 10 (`eslint.config.mjs`: recommended rules,
 always semicolons, `eqeqeq`, `prefer-const`, `no-var`; `samples/` and
 `openapi-exploration/` are scanner input, not linted — the only dev
-dependencies). CI runs both on Node 22, 24 and 26 for every push and PR.
+dependencies). qmd mode reconstructs all 652 CommonMark spec examples
+and matches the block structure of 629 (`node conformance/commonmark.js`
+lists the rest and why). CI runs both on Node 22, 24 and 26 for every push and PR.
 Tables are linter-grade and tolerant, not a compiler. See the CHANGELOG for
 what's landed and what's still sketched.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The CommonMark spec examples in
+`conformance/commonmark/` keep their own license (CC BY-SA 4.0); see the
+README there.
