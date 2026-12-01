@@ -424,6 +424,20 @@ test('qmd: a thematic break after a list item ends the list, it is not lazy text
   assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
 });
 
+test('qmd: line blocks — "| " lines are a lineblock, a leading space continues a line', () => {
+  const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
+  // the '|' markers are hidden like a table's pipes; a bare '|' is an empty line
+  assert.equal(view('Intro\n\n| one\n|    two, indented\n|\n| three\n  continued\n\nAfter.\n'),
+    '"Intro" lineblock ~ "one" "two, indented" "three" "continued" ~ "After."');
+  // a delimiter row under it makes a pipe table, as before; inside an item it nests
+  assert.equal(view('| a | b |\n|---|---|\n| 1 | 2 |\n'), '[ [ "a" "b" ] [ "1" "2" ] ]');
+  assert.equal(view('- item\n\n  | x\n  | y\n'), 'ul ~ li ~ "item" lineblock ~ "x" "y" ~ ~ ~');
+  // mid-paragraph it is text (Pandoc needs a blank line before it)
+  assert.equal(view('Text\n| not a block\n'), '"Text" "| not a block"');
+  const src = '| one\n|\n| two\n  more\n';
+  assert.equal(new UniLexer().tokenizeQmd(src).reconstruct(), src);
+});
+
 test('qmd: fancy list markers — letters, roman, (n), #., (@) open ol; a style change starts a new one', () => {
   const view = (s) => outlineView(s, 'qmd', 99, { clike: true }).split('\n').slice(1).join(' ').replace(/\s+/g, ' ');
   // a. list with a nested roman one, its sibling continues after it

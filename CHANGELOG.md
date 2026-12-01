@@ -34,10 +34,22 @@ format (#84), and table captions (#86), cut as **v0.10.0**. After it,
 raw HTML blocks (#89), ESLint 10 with CI (#91), attribute-only divs
 named by their first key (#93), setext headings (#95), and simple and
 multiline tables (#96), cut as **v0.11.0**. After it, Pandoc's fancy
-list markers (#98), and fence bodies in list items shown dedented (#99), and a thematic break
-after a list item ending the list.
+list markers (#98), fence bodies in list items shown dedented (#99),
+a thematic break after a list item ending the list (#101), and line
+blocks.
 
-## Unreleased — qmd: a thematic break after a list item ends the list
+## Unreleased — qmd: line blocks
+
+- Pandoc's line blocks — `| ` lines that keep their line breaks, for
+  addresses and verse — came out as text. They now open
+  `lineblock ~ "line" … ~`; the `|` markers are punct, hidden like a
+  table's pipes. A line that starts with a space continues the one
+  before; a blank or any other line ends the block.
+- Only after a blank line, as in Pandoc; a `|` line with a delimiter
+  row under it is still a pipe table. The sample gains an address.
+- None of the 24 real pages change.
+
+## PR #101 — qmd: a thematic break after a list item ends the list · 2026-12-01
 
 - A `---` (or `***`, `___`) right after a list item, at the list's own
   column, was read as lazy text and stayed inside the item. CommonMark
