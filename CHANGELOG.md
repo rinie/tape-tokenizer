@@ -47,9 +47,23 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 (#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
 the first binary format: zip (#117), the format ideas written down
 (#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
-split into modules of their own.
+split into modules of their own (#121), cut as **v0.15.0**.
 
-## Unreleased — refactor: formats/ and their views
+## v0.15.0 · 2026-12-01
+
+The first **binary formats**, after v0.14.0 through #121: **zip**,
+**JPEG/TIFF with their EXIF**, and **PNG**. A binary file is read as
+latin1, one char per byte, so the tape needs no change: offsets are
+byte offsets and the reconstruction is the file. Each format lays its
+regions down in byte order (a TIFF's directories point anywhere, so they
+are collected first), and damage — cut-off records, offsets out of
+range, loops, overlaps, CRC mismatches — becomes a finding, not a lost
+byte; seeded fuzzes of all of them run in the tests. Then the formats
+moved into modules of their own: `formats/<name>.js` for the tokenizer,
+`formats/<name>.view.js` for how tdump shows it, `tape-defs.js` and
+`bytes.js` for what they share.
+
+## PR #121 — refactor: formats/ and their views · 2026-12-01
 
 - The tape's vocabulary (classes, tag bytes, class tables) moved from
   unilexer.js to `tape-defs.js`; the document and binary formats (qmd,
