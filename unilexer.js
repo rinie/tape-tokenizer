@@ -1406,7 +1406,8 @@ class UniLexer {
         /^[ \t]*$/.test(src.slice(ls, cs)) && dashTable(ls, ce, next);
       const setext = small && !dashT && !cap && !dd && !dt &&!mk && !fn && !html && !tableHead && !gridHead && !blockStart && prevBlank && lineQ === 0 &&
         !THEMATIC.test(content) && setextAhead(next, col);
-      const structural = mk || fn || cap || dd || dt || setext || dashT || html || tableHead || gridHead || blockStart;
+      const hr = small && !mk && THEMATIC.test(content);       // a thematic break is never lazy text
+      const structural = mk || fn || cap || dd || dt || setext || dashT || html || tableHead || gridHead || blockStart || hr;
       endLists(cs, col, mk || (dd || dt ? { type: 'dl' } : null), !structural && !prevBlank);
       const afterBlank = prevBlank;
       prevBlank = false;
