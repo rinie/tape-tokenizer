@@ -657,6 +657,23 @@ positional (first of a pair inside `{`, followed by `:`), and inventing a
 byte for something the tape's structure already encodes would be the same
 overloading mistake the `:=`-vs-`=` case taught against.
 
+**One tape, many files (the formats split).** By the jpeg/png modes,
+unilexer.js had grown to 3,659 lines in one class, and tdump.js had picked
+up each format's decoding (zip CRCs, EXIF values, PNG chunks, encoded
+words) in `lang === …` branches. The tape held up — every mode goes through
+the same `_tape()` emit/link/finish — so the split follows it: the tape's
+vocabulary (classes, tag bytes, class tables) moved to `tape-defs.js`; each
+document or binary format (qmd, ics, eml, zip, image) to `formats/<name>.js`,
+still a UniLexer method installed on the prototype, so callers see no
+change; and each format's view to `formats/<name>.view.js` — `line()` for
+the outline, `report()` for what `--report` adds — so tdump is generic
+again and a new format is two files plus a dispatch entry. Shared byte
+readers and CRC-32 went to `bytes.js`. A check that needs no
+decompression belongs in the tokenizer's findings (PNG's chunk CRCs moved
+there); one that does (zip's CRCs, PNG's image data) stays in the view.
+The code languages (JS, XML/HTML, Rust, SQL, Python, YAML) share lexer
+helpers and stay in unilexer.js.
+
 ### 13f. Whitespace association & the dump views — projections, not tape columns
 
 > **Spiked** — `tdump.js`; defuse migration in the same PR.
