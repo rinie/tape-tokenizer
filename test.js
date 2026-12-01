@@ -1049,6 +1049,79 @@ test('jpeg / tiff: lossless on seeded random cuts, flips and copied runs', () =>
   }
 });
 
+// png: the sample split into chunks, and put back together with fresh CRCs
+const pngSplit = (b) => {
+  const out = [];
+  for (let p = 8; p + 12 <= b.length; p += 12 + b.readUInt32BE(p)) out.push({ type: b.toString('latin1', p + 4, p + 8), data: b.subarray(p + 8, p + 8 + b.readUInt32BE(p)) });
+  return out;
+};
+const pngJoin = (chunks) => Buffer.concat([Buffer.from('\x89PNG\r\n\x1A\n', 'latin1'), ...chunks.map(({ type, data }) => {
+  const h = Buffer.alloc(8); h.writeUInt32BE(data.length, 0); h.write(type, 4, 'latin1');
+  const c = Buffer.alloc(4); c.writeUInt32BE(crc32(Buffer.concat([h.subarray(4), data])), 0);
+  return Buffer.concat([h, data, c]);
+})]);
+
+test('png: chunks, text keywords, eXIf as a TIFF block — every byte kept', () => {
+  const bytes = readFileSync('samples/sample.png');
+  const s = bytes.toString('latin1');
+  const u = new UniLexer().tokenizePng(s);
+  assert.ok(Buffer.from(u.reconstruct(), 'latin1').equals(bytes));
+  assert.deepEqual(u.repairMap(), []);
+  assert.deepEqual(outlineView(s, 'png', 99).split('\n').slice(1), [
+    'png {', '  IHDR: 8×8, 8-bit RGB', '  gAMA: 0.45455', '  pHYs: 2835×2835 per metre', '  tIME: 2026-12-01 10:30:00',
+    '  tEXt "Software": "tape-tokenizer"', '  iTXt "Title": "tape-tokenizer sample — België"',
+    '  eXIf {', '    tiff (little-endian) {', '      IFD0 {', '        Orientation: 1 (normal)', '        Software: "tape-tokenizer"',
+    '      }', '    }', '  }', '  IDAT: 20 bytes', '  IDAT: 86 bytes', '  IEND', '}',
+  ]);
+  const r = reportView(s, 'png');
+  assert.match(r, /findings: none\npng:\n {2}image: 8×8, 8-bit RGB\n/);
+  assert.match(r, /CRC-32: 10 ok, 0 bad, 0 cut off/);
+  assert.match(r, /image data: 2 IDAT, 106 bytes, inflates to 200 \(IHDR says 200\)/);
+  assert.match(r, /EXIF \(eXIf\):\n {4}directories: IFD0 2\n {4}Orientation: 1 \(normal\)/);
+});
+
+test('png: findings — cut off, CRCs, chunk order, image data size', () => {
+  const b = readFileSync('samples/sample.png');
+  const c = pngSplit(b);
+  const k = (buf) => imageKinds(buf, 'png');
+  assert.deepEqual(k(pngJoin(c)), []);
+  assert.deepEqual(k(b.subarray(0, 300)), ['unclosed-tag', 'data-does-not-inflate', 'chunk-cut-off']);
+  const flip = Buffer.from(b); flip[20] ^= 1;
+  assert.deepEqual(k(flip), ['crc-mismatch', 'image-data-size']);
+  assert.deepEqual(k(Buffer.concat([b, Buffer.from('junk')])), ['trailing-bytes']);
+  assert.deepEqual(k(Buffer.concat([Buffer.from('junk'), b])), ['leading-bytes']);
+  assert.deepEqual(k(Buffer.concat([b.subarray(0, 33), Buffer.from('\0\0\0\x01!!!!x\0\0\0\0'), b.subarray(33)])), ['unclosed-tag', 'bad-chunk-type']);
+  const by = (t) => c.find((x) => x.type === t);
+  const idat = c.filter((x) => x.type === 'IDAT');
+  const end = by('IEND');
+  assert.deepEqual(k(pngJoin([by('gAMA'), by('IHDR'), ...idat, end])), ['ihdr-not-first']);
+  assert.deepEqual(k(pngJoin([by('IHDR'), idat[0], by('tEXt'), idat[1], end])), ['idat-not-consecutive']);
+  assert.deepEqual(k(pngJoin([by('IHDR'), ...idat, { type: 'PLTE', data: Buffer.alloc(3) }, end])), ['plte-after-idat']);
+  assert.deepEqual(k(pngJoin([by('IHDR'), { type: 'ABCD', data: Buffer.alloc(1) }, ...idat, end])), ['unknown-critical-chunk']);
+  const wide = Buffer.from(by('IHDR').data); wide.writeUInt32BE(9, 0);
+  assert.deepEqual(k(pngJoin([{ type: 'IHDR', data: wide }, ...idat, end])), ['image-data-size']);
+});
+
+test('png: lossless on seeded random cuts, flips and copied runs', () => {
+  let seed = 5;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const z = readFileSync('samples/sample.png');
+  for (let n = 0; n < 1500; n++) {
+    let b = Buffer.from(z);
+    for (let k = 1 + rnd(4); k > 0; k--) {
+      const r = rnd(10);
+      const p = rnd(b.length + 1);
+      if (r < 2) b = b.subarray(0, p);
+      else if (r < 7 && b.length) b[Math.min(p, b.length - 1)] = rnd(256);
+      else { const q = rnd(b.length + 1); b = Buffer.concat([b.subarray(0, p), b.subarray(q, q + 1 + rnd(40)), b.subarray(p)]); }
+    }
+    const s = b.toString('latin1');
+    assert.equal(tokenizeAs(s, 'png').reconstruct(), s, b.toString('hex'));
+    reportView(s, 'png');
+    outlineView(s, 'png', 99);
+  }
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);

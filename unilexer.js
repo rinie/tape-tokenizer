@@ -2428,9 +2428,23 @@ class UniLexer {
   // segment longer than its image, a bad length; in a TIFF block a bad
   // header, an offset outside the block, a directory cut off, a directory
   // chain that loops, regions that overlap.
-  tokenizeJpeg(src) { return this._image(src, false); }
-  tokenizeTiff(src) { return this._image(src, true); }
-  _image(src, isTiff) {
+  //
+  // A PNG is its 8-byte signature, then chunks — a 4-byte big-endian
+  // length, a 4-letter type, the data, a CRC-32:
+  //   png { … }        the signature opens it, the IEND chunk's end closes
+  //                    it (no IEND: unclosed)
+  //   IHDR ~ … ~       a chunk, named for its type: the tag spans length
+  //                    and type, the data TEXT, the CRC PUNCT; a text
+  //                    chunk's keyword (tEXt, zTXt, iTXt) a STRING before
+  //                    its text; eXIf holds a TIFF block, read as above
+  // Findings: leading or trailing bytes, a chunk cut off, a type that is
+  // not four letters (the rest is TEXT), IHDR not first, IDAT chunks not
+  // consecutive, PLTE after IDAT, an unknown critical chunk. CRCs and the
+  // image data's zlib stream are checked by tdump --report.
+  tokenizeJpeg(src) { return this._image(src, 'jpeg'); }
+  tokenizeTiff(src) { return this._image(src, 'tiff'); }
+  tokenizePng(src) { return this._image(src, 'png'); }
+  _image(src, kind) {
     const tp = this._tape();
     const { emit, link } = tp;
     const len = src.length;
@@ -2608,8 +2622,58 @@ class UniLexer {
       return end;
     };
 
-    if (isTiff) tiff(0, len);
-    else {
+    // a PNG from its signature at p0: where it ends
+    const png = (p0) => {
+      const idx = emit(0x7B, KLASS.TAG, 'png', p0, depth);       // the signature
+      depth++;
+      let p = p0 + 8;
+      let first = true;
+      let idat = 0;                                              // 0 none yet, 1 in the run, 2 after it
+      while (p < len) {
+        if (p + 8 > len) { text(p, len, 'chunk-cut-off'); p = len; break; }
+        const type = src.substr(p + 4, 4);
+        if (!/^[A-Za-z]{4}$/.test(type)) { text(p, len, 'bad-chunk-type'); p = len; break; }
+        const d = p + 8;
+        const ce = d + be16(p) * 0x10000 + be16(p + 2) + 4;      // data, then the CRC
+        if (ce > len) found.push({ kind: 'chunk-cut-off', char: type, offset: p });
+        if (first && type !== 'IHDR') found.push({ kind: 'ihdr-not-first', char: type, offset: p });
+        first = false;
+        if (type === 'IDAT') { if (idat === 2) found.push({ kind: 'idat-not-consecutive', offset: p }); idat = 1; }
+        else if (idat === 1) idat = 2;
+        if (type === 'PLTE' && idat) found.push({ kind: 'plte-after-idat', offset: p });
+        if (type < 'a' && !PNG_CRITICAL.has(type)) found.push({ kind: 'unknown-critical-chunk', char: type, offset: p });
+        const s = emit(0x7B, KLASS.TAG, type, p, depth);         // length and type
+        depth++;
+        const de = Math.min(ce - 4, len);
+        let q = d;
+        if (type === 'tEXt' || type === 'zTXt' || type === 'iTXt') {   // the keyword
+          const z = src.indexOf('\0', q);
+          if (z > q && z < de && z - q <= 79) { emit(T.STRING, KLASS.STRING, src.slice(q, z + 1), q, depth); q = z + 1; }
+        }
+        if (type === 'eXIf' && q < de) { tiff(q, de); q = de; }
+        text(q, de);
+        const end = Math.min(ce, len);
+        if (end > de) emit(0x2B, KLASS.PUNCT, src.slice(de, end), de, depth);
+        depth--;
+        link(s, emit(TAG_IMPLIED, KLASS.TAG, type, end, depth));
+        p = end;
+        if (type === 'IEND') { depth--; link(idx, emit(0x7D, KLASS.TAG, 'png', p, depth)); return p; }
+      }
+      depth--;                                                   // no IEND: unclosed
+      return p;
+    };
+
+    if (kind === 'tiff') tiff(0, len);
+    else if (kind === 'png') {
+      let p = 0;
+      if (!src.startsWith(PNG_SIGNATURE)) {
+        const s = src.indexOf(PNG_SIGNATURE);
+        p = s === -1 ? len : s;
+        text(0, p, 'leading-bytes');
+      }
+      if (p < len) p = png(p);
+      text(p, len, 'trailing-bytes');
+    } else {
       let p = 0;
       if (!isJpeg(0, len)) {
         const s = src.indexOf('\xFF\xD8\xFF');
@@ -3496,6 +3560,8 @@ function jpegMarkerName(c) {
   if (c >= 0xF0 && c <= 0xFD) return `JPG${c - 0xF0}`;
   return `0xFF${c.toString(16).toUpperCase().padStart(2, '0')}`;
 }
+const PNG_SIGNATURE = '\x89PNG\r\n\x1A\n';
+const PNG_CRITICAL = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND']);
 // BYTE ASCII SHORT LONG RATIONAL SBYTE UNDEFINED SSHORT SLONG SRATIONAL FLOAT DOUBLE IFD
 const TIFF_TYPE_SIZE = [undefined, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4];
 const EXIF_TAGS = {
@@ -3536,7 +3602,7 @@ function exifTagName(tag, ifd) {
 }
 
 // ── language dispatch (shared by tdump / tfind / tfreq) ─────────────────────
-const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'zip', 'jpeg', 'tiff'];
+const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'zip', 'jpeg', 'tiff', 'png'];
 const EXT_LANG = {
   '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js',
   '.xml': 'xml', '.svg': 'xml',
@@ -3554,6 +3620,7 @@ const EXT_LANG = {
   '.jpg': 'jpeg', '.jpeg': 'jpeg', '.jpe': 'jpeg', '.jfif': 'jpeg',
   '.tif': 'tiff', '.tiff': 'tiff', '.dng': 'tiff', '.nef': 'tiff', '.cr2': 'tiff', '.arw': 'tiff',
   '.rw2': 'tiff', '.orf': 'tiff', '.pef': 'tiff',
+  '.png': 'png', '.apng': 'png',
 };
 
 // Language for a file path by extension, or null when unknown.
@@ -3564,7 +3631,7 @@ function langOfPath(path) {
 
 // How to read a file of this language: binary formats as latin1 (one char
 // per byte, offsets are byte offsets), text as UTF-8.
-const BINARY = new Set(['zip', 'jpeg', 'tiff']);
+const BINARY = new Set(['zip', 'jpeg', 'tiff', 'png']);
 function sourceEncoding(lang) { return BINARY.has(lang) ? 'latin1' : 'utf8'; }
 
 // Tokenize src as one of LANGS (anything else: JS).
@@ -3584,6 +3651,7 @@ function tokenizeAs(src, lang) {
     case 'zip':   return u.tokenizeZip(src);
     case 'jpeg':  return u.tokenizeJpeg(src);
     case 'tiff':  return u.tokenizeTiff(src);
+    case 'png':   return u.tokenizePng(src);
     default:    return u.tokenize(src);
   }
 }

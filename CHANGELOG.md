@@ -46,9 +46,30 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 **v0.13.0**. After it, an iCalendar/vCard mode with `tdump --report`
 (#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
 the first binary format: zip (#117), the format ideas written down
-(#118), and JPEG/TIFF with their EXIF.
+(#118), JPEG/TIFF with their EXIF (#119), and PNG.
 
-## Unreleased — jpeg / tiff: images and their EXIF
+## Unreleased — png: chunks, CRCs, the image data
+
+- New `png` mode (`tokenizePng`, `.png`, `.apng`), read as bytes:
+  `png { … }` from the signature, closed by the IEND chunk; each chunk an
+  element named for its type — the tag spans length and type, the data
+  is TEXT, the CRC PUNCT. Text chunks (tEXt, zTXt, iTXt) split their
+  keyword off as a STRING; `eXIf` holds a TIFF block, read by the same
+  code as a JPEG's EXIF.
+- Findings: leading and trailing bytes, a chunk cut off, a type that is
+  not four letters, IHDR not first, IDAT chunks not consecutive, PLTE
+  after IDAT, an unknown critical chunk. `tdump --report` adds every
+  chunk's CRC-32, and inflates the IDAT stream: it must inflate, and
+  (not interlaced) to the size IHDR gives.
+- `tdump --outline` decodes IHDR (`8×8, 8-bit RGB`), text chunks (zTXt
+  inflated, iTXt as UTF-8), tIME, pHYs, gAMA; `--report` summarises
+  size, chunks, CRCs, image data, text and EXIF.
+- Synthetic `samples/sample.png`; 3 tests including a seeded fuzz
+  (1500). Locally: 400 PNGs from Windows and Program Files lossless with
+  no findings, and a 30,000-case fuzz.
+- `.gitattributes`: `*.png` binary.
+
+## PR #119 — jpeg / tiff: images and their EXIF · 2026-12-01
 
 - New `jpeg` and `tiff` modes (`tokenizeJpeg`, `tokenizeTiff`), read as
   bytes like zip. A JPEG is `image { … }` from SOI to EOI with a segment

@@ -26,3 +26,4 @@
 # images: binary too
 *.jpg  binary
 *.tif  binary
+*.png  binary
