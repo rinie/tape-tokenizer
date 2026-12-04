@@ -9,6 +9,7 @@
 
 import { TAG_IMPLIED, KLASS, TAG_CLASS_XML } from '../tape-defs.js';
 import { T } from '../token-tags.js';
+import { unsafePath, utf8ok } from '../bytes.js';
 
 // ── tar mode — a binary format ────────────────────────────────────────────
 // The source is the file read as latin1 (one char per byte, offsets are
@@ -50,8 +51,6 @@ const TAR_KIND = {
   S: 'sparse', D: 'dumpdir', V: 'volume', M: 'continued', N: 'oldlongname',
 };
 const NO_DATA = new Set(['1', '2', '3', '4', '5', '6']);
-const utf8ok = (s) => { try { new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(s, 'latin1')); return true; } catch { return false; } };
-const unsafePath = (n) => n.startsWith('/') || /^[A-Za-z]:/.test(n) || n.includes('\\') || /(^|\/)\.\.(\/|$)/.test(n);
 
 export function tokenizeTar(src) {
   const tp = this._tape();

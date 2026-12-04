@@ -127,7 +127,14 @@ OPTIONS
                    names or sizes that differ, a wrong entry count,
                    leading, unaccounted or trailing bytes, data or a
                    record cut off, no end record, offsets shifted by a
-                   stub, and a CRC-32 that does not match the data;
+                   stub, a CRC-32 that does not match the data, and
+                   where readers disagree: method or flags differing
+                   between the headers, duplicate names, overlapping
+                   entries, another end record, a Unicode Path extra
+                   naming another path, zip64 placeholders or end
+                   records that disagree, a stored entry sized only by
+                   its descriptor, names not UTF-8 or leaving the
+                   directory;
                    tar, by byte offset: a bad or only-signed checksum,
                    numbers that are not plain octal, an odd magic, the
                    families mixed (ustar, GNU, pax), two extensions for

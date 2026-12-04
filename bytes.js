@@ -38,4 +38,11 @@ function bytesLabel(s) {
   return `<${s.length} byte${s.length === 1 ? '' : 's'}>`;
 }
 
-export { reader, crc32, bytesLabel };
+// an archive member's name that leaves the directory it is extracted to:
+// absolute, a drive letter, a backslash (a separator on Windows), a ..
+// component (tar, zip)
+const unsafePath = (n) => n.startsWith('/') || /^[A-Za-z]:/.test(n) || n.includes('\\') || /(^|\/)\.\.(\/|$)/.test(n);
+// whether a latin1-held byte string is valid UTF-8
+const utf8ok = (s) => { try { new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(s, 'latin1')); return true; } catch { return false; } };
+
+export { reader, crc32, bytesLabel, unsafePath, utf8ok };

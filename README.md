@@ -62,7 +62,11 @@ grammared into an AST.
   closed by the end record — and `--report` compares them: offsets that
   miss, entries the directory forgot, names or sizes that differ, stray
   or trailing bytes, an archive cut off, and every entry's CRC-32 checked
-  by decompressing it.
+  by decompressing it. Since a streaming reader follows the local headers
+  and an extractor the directory, it also reports where they would
+  disagree: duplicate names, overlapping entries, another end record, a
+  Unicode Path extra naming another path, zip64 records that disagree,
+  names that leave the extraction directory.
 - **JPEG and TIFF, with their EXIF (`.jpg`; `.tif`, and the raw formats
   built on TIFF — `.dng`, `.nef`, `.cr2`, `.arw`, `.rw2`, …).** Read as
   bytes like zip. A JPEG is `image { … }` from SOI to EOI, a segment per

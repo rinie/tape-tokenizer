@@ -846,30 +846,32 @@ test('tdump --report eml: bodies, nesting, attachments, line ends', () => {
   assert.match(r.stdout, /line ends: CRLF 52, LF 0/);
 });
 
-// a minimal zip writer for the zip tests: [{ name, data, method: 0|8, descriptor }]
+// a minimal zip writer for the zip tests: [{ name, data, method: 0|8,
+// descriptor, extra (a Buffer in both headers), flags (added), rawName (latin1 bytes) }]
 function makeZip(entries, comment = '') {
   const parts = [];
   const dir = [];
   let off = 0;
   for (const e of entries) {
-    const name = Buffer.from(e.name, 'utf8');
+    const name = e.rawName !== undefined ? Buffer.from(e.rawName, 'latin1') : Buffer.from(e.name, 'utf8');
+    const extra = e.extra ?? Buffer.alloc(0);
     const raw = Buffer.from(e.data ?? '', 'utf8');
     const method = e.method ?? 8;
     const body = method === 8 ? deflateRawSync(raw) : raw;
     const crc = crc32(raw);
-    const flags = (/[^\x20-\x7e]/.test(e.name) ? 0x800 : 0) | (e.descriptor ? 8 : 0);
+    const flags = (/[^\x20-\x7e]/.test(e.name) ? 0x800 : 0) | (e.descriptor ? 8 : 0) | (e.flags ?? 0);
     const h = Buffer.alloc(30);
     h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(flags, 6); h.writeUInt16LE(method, 8);
     h.writeUInt32LE(e.descriptor ? 0 : crc, 14); h.writeUInt32LE(e.descriptor ? 0 : body.length, 18);
-    h.writeUInt32LE(e.descriptor ? 0 : raw.length, 22); h.writeUInt16LE(name.length, 26);
+    h.writeUInt32LE(e.descriptor ? 0 : raw.length, 22); h.writeUInt16LE(name.length, 26); h.writeUInt16LE(extra.length, 28);
     const desc = Buffer.alloc(e.descriptor ? 16 : 0);
     if (e.descriptor) { desc.writeUInt32LE(0x08074b50, 0); desc.writeUInt32LE(crc, 4); desc.writeUInt32LE(body.length, 8); desc.writeUInt32LE(raw.length, 12); }
-    parts.push(h, name, body, desc);
+    parts.push(h, name, extra, body, desc);
     const c = Buffer.alloc(46);
     c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(flags, 8); c.writeUInt16LE(method, 10);
-    c.writeUInt32LE(crc, 16); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
-    dir.push(c, name);
-    off += 30 + name.length + body.length + desc.length;
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt16LE(extra.length, 30); c.writeUInt32LE(off, 42);
+    dir.push(c, name, extra);
+    off += 30 + name.length + extra.length + body.length + desc.length;
   }
   const cd = Buffer.concat(dir);
   const com = Buffer.from(comment, 'utf8');
@@ -936,6 +938,44 @@ test('zip: findings from comparing the local headers, the directory and the data
   assert.deepEqual(zipKinds(name), ['name-mismatch']);
   assert.deepEqual(zipKinds(Buffer.concat([z, Buffer.from('junk')])), ['trailing-bytes']);
   assert.deepEqual(zipKinds(Buffer.from('not a zip')), ['leading-bytes', 'no-end-record']);
+});
+
+test('zip: findings where zip readers disagree — names, overlaps, extras, zip64', () => {
+  const a = { name: 'a.txt', data: 'alpha\n'.repeat(5) };
+  const b = { name: 'b.txt', data: 'beta\n'.repeat(9), method: 0 };
+  // two entries of one name; names that leave the directory; a name flagged UTF-8 that is not
+  assert.deepEqual(zipKinds(makeZip([a, { ...b, name: 'a.txt' }])), ['duplicate-name']);
+  assert.deepEqual(zipKinds(makeZip([{ ...a, name: '../evil.txt' }, { ...b, name: 'C:\\b.txt' }])), ['unsafe-path', 'unsafe-path']);
+  assert.deepEqual(zipKinds(makeZip([{ ...a, rawName: 'caf\xe9.txt', flags: 0x800 }])), ['not-utf8']);
+  // a stored entry with only a descriptor's sizes: a streaming reader cannot find its end
+  assert.deepEqual(zipKinds(makeZip([a, { ...b, descriptor: true }])), ['stored-with-descriptor']);
+  // the local header says deflate, the directory stored
+  const m = makeZip([b, a]); m.writeUInt16LE(8, 8);
+  assert.deepEqual(zipKinds(m), ['header-mismatch', 'data-does-not-inflate']);
+  // two directory records for one local entry: its bytes read twice
+  const z = makeZip([a, b]);
+  const cd2 = z.indexOf('PK\x01\x02', z.indexOf('PK\x01\x02', 0, 'latin1') + 4, 'latin1');
+  const twice = Buffer.from(z); twice.writeUInt32LE(0, cd2 + 42);
+  assert.ok(zipKinds(twice).includes('overlapping-entries'));
+  // an end record in the archive comment, which a search from the end finds first
+  const fake = Buffer.concat([z.subarray(0, z.length), Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'latin1')]);
+  fake.writeUInt16LE(22, z.length - 2);
+  assert.ok(zipKinds(fake).includes('multiple-end-records'));
+  // the Unicode Path extra naming another path than the header; a stale one
+  const upath = (target, nameCrc) => { const n = Buffer.from(target, 'utf8'); const x = Buffer.alloc(9 + n.length); x.writeUInt16LE(0x7075, 0); x.writeUInt16LE(5 + n.length, 2); x[4] = 1; x.writeUInt32LE(nameCrc, 5); n.copy(x, 9); return x; };
+  assert.deepEqual(zipKinds(makeZip([{ ...a, extra: upath('../b.txt', crc32('a.txt')) }])), ['unicode-path-mismatch', 'unicode-path-mismatch']);
+  assert.deepEqual(zipKinds(makeZip([{ ...a, extra: upath('a.txt', 1) }])), ['unicode-path-mismatch', 'unicode-path-mismatch']);
+  // the extra's ordinary use: a CP437 name (no UTF-8 flag) spelled out in UTF-8 — no finding
+  assert.deepEqual(zipKinds(makeZip([{ ...a, name: 'cafe.txt', rawName: 'caf\x82.txt', extra: upath('café.txt', crc32('caf\x82.txt')) }])), []);
+  // a zip64 placeholder with no zip64 extra; a zip64 end record that disagrees with the classic one
+  const ph = Buffer.from(z); ph.writeUInt32LE(0xFFFFFFFF, z.indexOf('PK\x01\x02', 0, 'latin1') + 24);
+  assert.ok(zipKinds(ph).includes('zip64-without-extra'));
+  const eocd = z.lastIndexOf('PK\x05\x06', z.length, 'latin1');
+  const rec = Buffer.alloc(56); rec.writeUInt32LE(0x06064b50, 0); rec.writeUInt32LE(44, 4); rec.writeUInt32LE(3, 24); rec.writeUInt32LE(3, 32);
+  rec.writeUInt32LE(z.readUInt32LE(eocd + 12), 40); rec.writeUInt32LE(z.readUInt32LE(eocd + 16), 48);
+  const loc = Buffer.alloc(20); loc.writeUInt32LE(0x07064b50, 0); loc.writeUInt32LE(eocd, 8); loc.writeUInt32LE(1, 16);
+  const z64 = Buffer.concat([z.subarray(0, eocd), rec, loc, z.subarray(eocd)]);
+  assert.ok(zipKinds(z64).includes('zip64-end-mismatch'));
 });
 
 test('zip: lossless on seeded random cuts, flips and inserted signatures', () => {

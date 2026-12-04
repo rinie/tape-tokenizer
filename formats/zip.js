@@ -4,7 +4,7 @@
 
 import { TAG_IMPLIED, KLASS, TAG_CLASS_XML } from '../tape-defs.js';
 import { T } from '../token-tags.js';
-import { reader } from '../bytes.js';
+import { reader, crc32, unsafePath, utf8ok } from '../bytes.js';
 
 // ── zip mode (PKWARE APPNOTE) — a binary format ──────────────────────────
 // The source is the file read as latin1: one char per byte, so offsets
@@ -29,8 +29,17 @@ import { reader } from '../bytes.js';
 // declared length, data cut off by the end of the file, no EOCD (a
 // truncated archive: entries and directory records are then found by
 // their signatures, the directory left unclosed), offsets short by a
-// prepended stub. Data is never decompressed here (tdump --report
-// checks CRCs).
+// prepended stub. And where zip readers disagree — a streaming reader
+// follows the local headers, an extractor the directory, a search from the
+// end may find another end record: the method, encryption or UTF-8 flag
+// differing between the two headers, two directory entries of one name,
+// entries sharing or overlapping their bytes (the non-recursive zip bomb),
+// another end record outside the entries' data, a Unicode Path extra that
+// names another path (or is stale), a zip64 placeholder with no zip64
+// extra or a zip64 end record that disagrees with the classic one, a
+// stored entry whose size only its descriptor gives, a name flagged UTF-8
+// that is not, a name that leaves the extraction directory. Data is never
+// decompressed here (tdump --report checks CRCs).
 export function tokenizeZip(src) {
   const tp = this._tape();
   const { emit, link } = tp;
@@ -59,6 +68,25 @@ export function tokenizeZip(src) {
       x += 4 + sz;
     }
   };
+  // the Info-ZIP Unicode Path extra (0x7075): a UTF-8 name for readers that
+  // honour it, valid only while its CRC-32 matches the header's name. A
+  // reader that ignores it reads the header's name instead — so they must
+  // be one path: the same apart from the non-ASCII characters it spells out
+  const unicodePath = (x, end, raw, flags, at0) => {
+    while (x + 4 <= end) {
+      const id = u16(x);
+      const sz = u16(x + 2);
+      if (id === 0x7075 && sz >= 5 && x + 4 + sz <= end) {
+        const named = Buffer.from(src.slice(x + 9, x + 4 + sz), 'latin1').toString('utf8');
+        const header = flags & 0x800 ? Buffer.from(raw, 'latin1').toString('utf8') : raw;
+        const ascii = (s) => s.replace(/[\u0080-￿]+/g, '?');
+        if (u32(x + 5) !== crc32(raw)) found.push({ kind: 'unicode-path-mismatch', char: `${raw}: stale CRC`, offset: at0 });
+        else if (ascii(named) !== ascii(header)) found.push({ kind: 'unicode-path-mismatch', char: `${header} / ${named}`, offset: at0 });
+        return;
+      }
+      x += 4 + sz;
+    }
+  };
 
   // the EOCD: the last one whose comment ends the file (else the last one)
   let eocd = -1;
@@ -79,7 +107,14 @@ export function tokenizeZip(src) {
     if (eocd >= 20 && at(eocd - 20, Z64LOC)) {
       z64loc = eocd - 20;
       const z = u64(z64loc + 8);
-      if (at(z, Z64END)) { z64 = z; count = u64(z + 32); cdSize = u64(z + 40); cdOff = u64(z + 48); }
+      if (at(z, Z64END)) {
+        z64 = z;
+        // the classic record's values, where they are not 0xFFFF(FFFF)
+        // placeholders, must agree: a reader that knows no zip64 uses them
+        const classic = [['entry count', count, 0xFFFF, u64(z + 32)], ['directory size', cdSize, MAX32, u64(z + 40)], ['directory offset', cdOff, MAX32, u64(z + 48)]];
+        for (const [what, v, sentinel, v64] of classic) if (v !== sentinel && v !== v64) found.push({ kind: 'zip64-end-mismatch', char: `${what}: ${v} / ${v64}`, offset: eocd });
+        count = u64(z + 32); cdSize = u64(z + 40); cdOff = u64(z + 48);
+      }
     }
     // a stub prepended without fixing the offsets (self-extractors):
     // they are then short by the stub's length
@@ -108,6 +143,8 @@ export function tokenizeZip(src) {
         method: u16(q + 10), crc: u32(q + 16), csize: u32(q + 20), usize: u32(q + 24), localOff: u32(q + 42),
         name: src.substr(q + 46, nlen) };
       zip64Extra(q + 46 + nlen, q + 46 + nlen + xlen, rec);
+      if (rec.csize === MAX32 || rec.usize === MAX32 || rec.localOff === MAX32) found.push({ kind: 'zip64-without-extra', char: rec.name, offset: q });
+      unicodePath(q + 46 + nlen, q + 46 + nlen + xlen, rec.name, rec.flags, q);
       if (shift > 0 && !at(rec.localOff, LOC) && at(rec.localOff + shift, LOC)) rec.localOff += shift;
       cen.push(rec);
       cenByOff.set(rec.localOff, rec);
@@ -134,6 +171,7 @@ export function tokenizeZip(src) {
     if (!cen.length) for (const sg of [LOC, CEN]) { const s = src.indexOf(sg, p + 1); if (s !== -1 && s < n) n = s; }
     return n;
   };
+  const dataRanges = [];
   const entry = (p) => {
     const nlen = u16(p + 26);
     const xlen = u16(p + 28);
@@ -163,7 +201,14 @@ export function tokenizeZip(src) {
     depth--;
     link(idx, emit(TAG_IMPLIED, KLASS.TAG, 'entry', de, depth));
     visited.add(p);
-    locals.push({ at: p, name: src.substr(p + 30, nlen), flags, crc: u32(p + 14), csize: rec.csize, usize: rec.usize, cd });
+    dataRanges.push([d, e]);
+    const name = src.substr(p + 30, nlen);
+    const method = u16(p + 8);
+    unicodePath(p + 30 + nlen, d, name, flags, p);
+    // a stored entry whose size only the descriptor gives: a reader that
+    // streams the local headers cannot tell where its data ends
+    if (method === 0 && flags & 8 && e > d) found.push({ kind: 'stored-with-descriptor', char: name, offset: p });
+    locals.push({ at: p, name, flags, method, crc: u32(p + 14), csize: rec.csize, usize: rec.usize, cd });
     return de;
   };
   const directory = (p) => {
@@ -221,8 +266,43 @@ export function tokenizeZip(src) {
   for (const r of cen) if (!visited.has(r.localOff)) found.push({ kind: 'directory-offset-mismatch', char: r.name, offset: r.at });
   for (const l of locals) {
     if (!l.cd) { if (eocd >= 0) found.push({ kind: 'entry-not-in-directory', char: l.name, offset: l.at }); continue; }
-    if (l.name !== l.cd.name) found.push({ kind: 'name-mismatch', char: `${l.name} / ${l.cd.name}`, offset: l.at });
-    else if (!(l.flags & 8) && (l.csize !== l.cd.csize || l.usize !== l.cd.usize || l.crc !== l.cd.crc)) found.push({ kind: 'header-mismatch', char: l.name, offset: l.at });
+    if (l.name !== l.cd.name) { found.push({ kind: 'name-mismatch', char: `${l.name} / ${l.cd.name}`, offset: l.at }); continue; }
+    // what a streaming reader (local headers) and a directory reader see differently
+    const diffs = [];
+    if (l.method !== l.cd.method) diffs.push(`method ${l.method} / ${l.cd.method}`);
+    if ((l.flags ^ l.cd.flags) & 0x801) diffs.push(`flags ${l.flags & 0x801} / ${l.cd.flags & 0x801}`);
+    if (!(l.flags & 8) && (l.csize !== l.cd.csize || l.usize !== l.cd.usize || l.crc !== l.cd.crc)) diffs.push('sizes or CRC');
+    if (diffs.length) found.push({ kind: 'header-mismatch', char: `${l.name}: ${diffs.join(', ')}`, offset: l.at });
+  }
+
+  // where zip readers disagree, beyond the two headers
+  // another end record outside every entry's data (a zip stored inside one
+  // is data): a reader that searches from the end may take the other
+  for (let q = src.indexOf(END); q >= 0; q = src.indexOf(END, q + 1)) {
+    if (q !== eocd && !dataRanges.some(([a, b]) => q >= a && q < b)) found.push({ kind: 'multiple-end-records', char: `the one used is at ${eocd}`, offset: q });
+  }
+  // the directory's names: twice (which one is extracted?), not UTF-8 when
+  // flagged so, leaving the extraction directory; entries a streaming reader
+  // finds that no directory lists are checked by their local name
+  const seen = new Set();
+  const checkName = (raw, flags, at0) => {
+    if (flags & 0x800 && !utf8ok(raw)) found.push({ kind: 'not-utf8', char: raw, offset: at0 });
+    const name = flags & 0x800 ? Buffer.from(raw, 'latin1').toString('utf8') : raw;
+    if (unsafePath(name)) found.push({ kind: 'unsafe-path', char: name, offset: at0 });
+  };
+  for (const r of cen) {
+    if (seen.has(r.name)) found.push({ kind: 'duplicate-name', char: r.name, offset: r.at });
+    seen.add(r.name);
+    checkName(r.name, r.flags, r.at);
+  }
+  for (const l of locals) if (!l.cd) checkName(l.name, l.flags, l.at);
+  // directory records whose entries share or overlap their bytes (the
+  // non-recursive zip bomb's construction): one entry's data read twice
+  const spans = cen.filter((r) => at(r.localOff, LOC))
+    .map((r) => ({ r, a: r.localOff, b: r.localOff + 30 + u16(r.localOff + 26) + u16(r.localOff + 28) + r.csize }))
+    .sort((x, y) => x.a - y.a);
+  for (let i = 1; i < spans.length; i++) {
+    if (spans[i].a < spans[i - 1].b) found.push({ kind: 'overlapping-entries', char: `${spans[i].r.name} / ${spans[i - 1].r.name}`, offset: spans[i].r.at });
   }
 
   const r = tp.finish(this, src, TAG_CLASS_XML, true);
