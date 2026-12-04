@@ -49,9 +49,26 @@ the first binary format: zip (#117), the format ideas written down
 (#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
 split into modules of their own (#121), cut as **v0.15.0**. After it,
 tar, where readers disagree (#123), PDF (#124), and zip's own
-disagreements.
+disagreements (#125), cut as **v0.16.0**.
 
-## Unreleased — zip: where zip readers disagree
+## v0.16.0 · 2026-12-04
+
+Two more formats after v0.15.0 through #125, and a theme: **where readers
+disagree**. **tar** (`.tar`) resolves ustar, GNU and pax extensions once,
+by the spec, and reports every place two readers would list different
+files — checked against all 188 cases of tar-minefield. **PDF** (`.pdf`)
+puts the object syntax on the tape as the token language it is and
+compares the xref with where the objects really are, the repair readers
+make silently; `--report` inflates compressed xref streams to check them
+too. **zip** gains the same view of its own two readers — the local
+headers a streaming reader follows, the directory an extractor uses:
+duplicate names, overlapping entries, a hidden end record, a Unicode Path
+that names another path, zip64 records that disagree, names that leave
+the extraction directory. Real archives and PDFs from a dozen writers
+read lossless and clean, apart from genuine findings; seeded fuzzes of all
+three run in the tests.
+
+## PR #125 — zip: where zip readers disagree · 2026-12-04
 
 - Tar's lesson applied to zip: its two views — the local headers a
   streaming reader follows, the directory an extractor uses — were
