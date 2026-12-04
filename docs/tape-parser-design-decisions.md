@@ -792,8 +792,9 @@ skeleton, fold the routine.
 
 > **Ideas** — collected here so they are not lost in a CHANGELOG footnote.
 > Each would be its own PR, with a synthetic sample and a fuzz like the
-> ics, eml and zip modes. **EXIF and PNG are built** (the `jpeg`, `tiff`
-> and `png` modes): their rows below are kept as the plan they followed.
+> ics, eml and zip modes. **EXIF, PNG and tar are built** (the `jpeg`,
+> `tiff`, `png` and `tar` modes): their rows below are kept as the plan
+> they followed.
 
 The modes so far split into text formats with named structure (ics, eml)
 and the first binary one (zip, read as latin1: one char per byte, so tape
@@ -807,7 +808,20 @@ below fit one of those two molds.
 | **EXIF** (JPEG, also TIFF/HEIC) — *built: `jpeg`, `tiff`* | JPEG as a chain of marker segments (`FFD8`, `APPn` with lengths, `SOS` then entropy-coded data to `FFD9`); the EXIF block in `APP1` (`Exif\0\0`) is a TIFF structure: byte order (`II`/`MM`), IFD0 linking to the Exif, GPS and interop IFDs and to IFD1 (the thumbnail), each IFD a list of tag/type/count/value-or-offset entries — an offset-linked graph like zip's directory | offsets outside the block or overlapping, an IFD chain that loops, counts that overrun, a segment length past the file's end, data after `FFD9`, a thumbnail that is not a JPEG; and the values people ask about: **Orientation (0x0112)**, DateTimeOriginal, camera model, GPS — the orientation tag is what photo-rotation fixes turn on |
 | **PNG** — *built: `png`* | a signature, then length-tagged chunks (`IHDR` … `IDAT` … `IEND`) | a CRC that does not match a chunk, chunks after `IEND`, a missing `IHDR`, critical chunks out of order |
 | **PDF** | text and binary mixed: objects (`n 0 obj` … `endobj`), streams with a declared `/Length`, a cross-reference table at the end pointing at object offsets — again a directory that can disagree with what it lists | xref offsets that miss their object, a `/Length` that is wrong, incremental updates layered on top, objects nothing references |
-| **tar** | 512-byte headers, each followed by its data padded to 512, two zero blocks at the end; no directory | a header checksum that fails, data cut off, missing end blocks |
+| **tar** — *built: `tar`* | 512-byte headers, each followed by its data padded to 512, two zero blocks at the end; no directory | a header checksum that fails, data cut off, missing end blocks — and, as built, where readers disagree (below) |
+
+**What tar turned out to be.** The plan above called tar the easy one. It
+is not: Astral's tar-codec post (William Woodruff, 2026) shows that its
+hard part is two readers listing different files from the same bytes —
+ustar, GNU and pax extensions mixed, a pax `size` that reframes the data,
+a lone zero block that ends the archive for some readers and not others.
+tar-minefield (Harmen Stoppels, William Woodruff) catalogs 188 such cases
+with a verdict each. The tar mode keeps every byte, resolves the
+extensions once by the spec, and turns each disagreement into a finding;
+every framing and name case the minefield rejects gets one, no case it
+accepts does. Its order/state cases (hardlinks, duplicate paths, paths
+through symlinks) are about the tree an extractor builds, not the bytes,
+and stay out.
 
 **Follow-ups to modes that exist**
 
@@ -826,5 +840,8 @@ below fit one of those two molds.
 - **PNG follow-ups**: APNG's frames (`acTL`, `fcTL`, `fdAT`) as a
   structure of their own, the ICC profile in `iCCP`, XMP in an iTXt
   chunk through XML mode.
+- **tar follow-ups**: `.tar.gz`/`.tgz` (a gzip mode: header, deflate
+  data, CRC and size, the tar inside read by the view), the minefield's
+  tree cases as a report section, sparse files expanded.
 - **tfind on binary data**: its zoomed view prints raw bytes; it should
   print the outline's labels instead.

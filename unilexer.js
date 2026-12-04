@@ -44,6 +44,7 @@ import { tokenizeQmd } from './formats/qmd.js';
 import { tokenizeIcs } from './formats/ics.js';
 import { tokenizeEml } from './formats/eml.js';
 import { tokenizeZip } from './formats/zip.js';
+import { tokenizeTar } from './formats/tar.js';
 import { tokenizeJpeg, tokenizeTiff, tokenizePng, _image } from './formats/image.js';
 
 import { TAG_IMPLIED, KLASS, KLASS_NAME, TAG_WS, TAG_NL, TAG_INDENT, TAG_DEDENT, TAG_COMMENT, TAG_COMMENT_ML, T_EXTKW, TAG_CLASS, INTERNED, TAG_CLASS_XML } from './tape-defs.js';
@@ -1601,10 +1602,10 @@ class UniLexer {
 
 // The document and binary formats live in formats/, one module per format;
 // their tokenize methods are UniLexer methods all the same.
-Object.assign(UniLexer.prototype, { tokenizeQmd, tokenizeIcs, tokenizeEml, tokenizeZip, tokenizeJpeg, tokenizeTiff, tokenizePng, _image });
+Object.assign(UniLexer.prototype, { tokenizeQmd, tokenizeIcs, tokenizeEml, tokenizeZip, tokenizeTar, tokenizeJpeg, tokenizeTiff, tokenizePng, _image });
 
 // ── language dispatch (shared by tdump / tfind / tfreq) ─────────────────────
-const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'zip', 'jpeg', 'tiff', 'png'];
+const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'zip', 'tar', 'jpeg', 'tiff', 'png'];
 const EXT_LANG = {
   '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js',
   '.xml': 'xml', '.svg': 'xml',
@@ -1619,6 +1620,7 @@ const EXT_LANG = {
   '.eml': 'eml', '.mht': 'eml', '.mhtml': 'eml',
   '.zip': 'zip', '.jar': 'zip', '.docx': 'zip', '.xlsx': 'zip', '.pptx': 'zip',
   '.odt': 'zip', '.ods': 'zip', '.odp': 'zip', '.epub': 'zip',
+  '.tar': 'tar',
   '.jpg': 'jpeg', '.jpeg': 'jpeg', '.jpe': 'jpeg', '.jfif': 'jpeg',
   '.tif': 'tiff', '.tiff': 'tiff', '.dng': 'tiff', '.nef': 'tiff', '.cr2': 'tiff', '.arw': 'tiff',
   '.rw2': 'tiff', '.orf': 'tiff', '.pef': 'tiff',
@@ -1633,7 +1635,7 @@ function langOfPath(path) {
 
 // How to read a file of this language: binary formats as latin1 (one char
 // per byte, offsets are byte offsets), text as UTF-8.
-const BINARY = new Set(['zip', 'jpeg', 'tiff', 'png']);
+const BINARY = new Set(['zip', 'tar', 'jpeg', 'tiff', 'png']);
 function sourceEncoding(lang) { return BINARY.has(lang) ? 'latin1' : 'utf8'; }
 
 // Tokenize src as one of LANGS (anything else: JS).
@@ -1651,6 +1653,7 @@ function tokenizeAs(src, lang) {
     case 'ics':   return u.tokenizeIcs(src);
     case 'eml':   return u.tokenizeEml(src);
     case 'zip':   return u.tokenizeZip(src);
+    case 'tar':   return u.tokenizeTar(src);
     case 'jpeg':  return u.tokenizeJpeg(src);
     case 'tiff':  return u.tokenizeTiff(src);
     case 'png':   return u.tokenizePng(src);

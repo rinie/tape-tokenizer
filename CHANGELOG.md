@@ -47,7 +47,49 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 (#114), and a MIME email mode (#115), cut as **v0.14.0**. After it,
 the first binary format: zip (#117), the format ideas written down
 (#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
-split into modules of their own (#121), cut as **v0.15.0**.
+split into modules of their own (#121), cut as **v0.15.0**. After it,
+tar, where readers disagree.
+
+## Unreleased — tar: members, extensions, where readers disagree
+
+- A new `tar` mode (`tokenizeTar`, `.tar`), read as bytes like zip:
+  `tar { … }` closed by its two zero blocks (record padding after them
+  punct), an element per header named for its type — `file`, `dir`,
+  `symlink`, `hardlink`, `pax`, `pax-global`, `longname`, `longlink`,
+  … — with the header's names and owners as STRINGs, the data TEXT, a pax
+  header's records one TEXT each, the padding punct. A block that is no
+  header is TEXT up to the next one that is.
+- Extension headers stay elements of their own where they lie; their
+  effect is resolved once, by the spec (pax local over global over the
+  header; a pax `size` frames the data), and kept on the result for the
+  view, so the outline shows the name and size each member really gets.
+- Findings, by byte offset: damage (a bad checksum, a header or data cut
+  off, padding that is not zero, no end, bytes after it) and where tar
+  readers disagree — a checksum that matches only as a signed sum,
+  numbers that are not plain octal, an odd magic, ustar/GNU/pax mixed, two
+  extensions for one member, a global header among a member's, a pax
+  record whose length is wrong, a pax size that differs from the header's
+  or is malformed, empty pax values (tombstones), a size on a type with no
+  data, a lone zero block, names not UTF-8, with a NUL or newline, empty,
+  with a trailing slash, or leaving the directory (absolute, `..`, a drive
+  letter, a backslash), sparse files, GNU's special types, star's format.
+- `--report` sums up the format, members by kind, extension headers, pax
+  keywords and the end.
+- Sources: the POSIX pax spec, the GNU tar manual, Astral's tar-codec post
+  (William Woodruff) for where readers disagree, and tar-minefield (Harmen
+  Stoppels, William Woodruff) for the cases.
+- Checked locally: all 188 tar-minefield cases lossless — every framing
+  and name case it rejects has a finding, no case it accepts does (its
+  tree cases are about extraction and stay out); GNU tar (v7, oldgnu,
+  gnu, ustar, posix), Windows' bsdtar, git archive and Python's tarfile
+  archives with no findings, except bsdtar's gnutar format writing a name
+  in the local code page (`not-utf8`, rightly); 1,623 npm package
+  tarballs lossless with no findings; a 50,000-case fuzz.
+- Synthetic `samples/sample.tar` (a global header like git archive's,
+  pax path and mtime, a UTF-8 name, a symlink, record padding); 3 tests
+  with a small tar writer, including a seeded fuzz (1500).
+- Fix: the README's quick-start paths for the jpeg and png samples had
+  lost their backslash.
 
 ## v0.15.0 · 2026-12-01
 

@@ -1131,6 +1131,131 @@ test('png: lossless on seeded random cuts, flips and copied runs', () => {
   }
 });
 
+// a minimal tar writer for the tar tests: a header with its checksum, a
+// member with its data padded to a block, pax records with their lengths
+const tarHeader = ({ name, size = 0, type = '0', linkname = '', magic = 'ustar\x0000', mode = 0o644 }) => {
+  const h = Buffer.alloc(512);
+  h.write(name, 0, 100, 'latin1');
+  h.write(mode.toString(8).padStart(7, '0') + '\0', 100, 'latin1');
+  h.write('0000000\0', 108, 'latin1');
+  h.write('0000000\0', 116, 'latin1');
+  h.write(size.toString(8).padStart(11, '0') + '\0', 124, 'latin1');
+  h.write('15302223400\0', 136, 'latin1');
+  h.write(type, 156, 'latin1');
+  h.write(linkname, 157, 100, 'latin1');
+  h.write(magic, 257, 'latin1');
+  return tarSum(h);
+};
+const tarSum = (h) => {
+  h.write('        ', 148, 'latin1');
+  let sum = 0;
+  for (const c of h) sum += c;
+  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 'latin1');
+  return h;
+};
+const tarMember = (o, data = '') => {
+  const d = Buffer.from(data, 'latin1');
+  return Buffer.concat([tarHeader({ size: d.length, ...o }), d, Buffer.alloc((512 - (d.length % 512)) % 512)]);
+};
+const paxMember = (recs, type = 'x') => tarMember({ name: 'PaxHeader', type }, recs.map(([k, v]) => {
+  const body = ` ${k}=${v}\n`;
+  let n = body.length + 1;
+  while (String(n).length + body.length !== n) n++;
+  return n + body;
+}).join(''));
+const TAR_END = Buffer.alloc(1024);
+const tarKinds = (buf) => {
+  const s = buf.toString('latin1');
+  assert.equal(tokenizeAs(s, 'tar').reconstruct(), s, 'lossless');
+  return reportView(s, 'tar').split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]);
+};
+
+test('tar: members, pax and global headers, the end — every byte kept', () => {
+  const bytes = readFileSync('samples/sample.tar');
+  const s = bytes.toString('latin1');
+  const u = tokenizeAs(s, 'tar');
+  assert.ok(Buffer.from(u.reconstruct(), 'latin1').equals(bytes));
+  assert.deepEqual(u.repairMap(), []);
+  assert.deepEqual(outlineView(s, 'tar', 99, { clike: true }).split('\n').slice(1), [
+    'tar {',
+    '  pax-global: comment="tape-tokenizer sample archive"',
+    '  file "readme.txt": 57 bytes, 0644, 2026-12-01 08:00',
+    '  dir "data/": 0755',
+    '  file "data/totals.csv": 55 bytes, 0644, 2026-12-01 08:00',
+    '  pax: path="data/reports/quarterly-quarterly-quarterly-quarterly-quarter…", mtime="1796112000.5"',
+    '  file "data/reports/quarterly-quarterly-quarterly-quarterly-quarterly-quarterly-quarter…": 55 bytes, 0644, 2026-12-01 08:00',
+    '  pax: path="notes/België.txt"',
+    '  file "notes/België.txt": 25 bytes, 0644, 2026-12-01 08:00',
+    '  symlink "latest" → "data/totals.csv"',
+    '}',
+  ]);
+  const r = reportView(s, 'tar');
+  assert.match(r, /findings: none/);
+  assert.match(r, /format: ustar \(pax\)/);
+  assert.match(r, /members: 6 \(file 4, dir 1, symlink 1\); extension headers: pax-global 1, pax 2/);
+  assert.match(r, /end: two zero blocks at 8192, then 1024 bytes of record padding/);
+  // names and owners are strings on the tape, the data text
+  const strings = [];
+  for (let t = 0; t < u.length; t++) if (u.classOf(t) === KLASS.STRING) strings.push(u.lexemeOf(t));
+  assert.ok(strings.includes('data/totals.csv') && strings.includes('tape'));
+});
+
+test('tar: findings — damage, and where tar readers disagree', () => {
+  const a = tarMember({ name: 'a.txt' }, 'alpha\n');
+  const b = tarMember({ name: 'b.txt' }, 'beta\n'.repeat(200));
+  assert.deepEqual(tarKinds(Buffer.concat([a, b, TAR_END])), []);
+  // cut off: in the data, in a header, before the end
+  assert.deepEqual(tarKinds(Buffer.concat([a, b]).subarray(0, 1700)), ['unclosed-tag', 'data-cut-off', 'no-end-marker']);
+  assert.deepEqual(tarKinds(Buffer.concat([a, b.subarray(0, 300)])), ['unclosed-tag', 'header-cut-off', 'no-end-marker']);
+  // a flipped header byte: the checksum fails, the block is skipped to the next header
+  const flip = Buffer.concat([a, b, TAR_END]); flip[3] ^= 1;
+  assert.deepEqual(tarKinds(flip), ['bad-checksum']);
+  // one zero block hides what follows from most readers; bytes after the end
+  assert.deepEqual(tarKinds(Buffer.concat([a, Buffer.alloc(512), b, TAR_END])), ['lone-zero-block']);
+  assert.deepEqual(tarKinds(Buffer.concat([a, TAR_END, b])), ['trailing-bytes']);
+  // pax: a size that changes the framing, a broken record, a tombstone
+  assert.deepEqual(tarKinds(Buffer.concat([paxMember([['size', '5']]), tarMember({ name: 'c', size: 0 }), Buffer.from('12345'.padEnd(512, '\0')), TAR_END])), ['pax-size-override']);
+  assert.deepEqual(tarKinds(Buffer.concat([tarMember({ name: 'PaxHeader', type: 'x' }, '99 path=x\n'), a, TAR_END])), ['bad-pax-record']);
+  assert.deepEqual(tarKinds(Buffer.concat([paxMember([['path', '']]), a, TAR_END])), ['pax-tombstone']);
+  // the families mixed: a pax path and a GNU long name for one member
+  assert.deepEqual(tarKinds(Buffer.concat([paxMember([['path', 'p']]), tarMember({ name: '././@LongLink', type: 'L', magic: 'ustar  \0' }, 'q\0'), a, TAR_END])),
+    ['mixed-formats', 'mixed-formats']);
+  // two GNU long names; a size on a directory; padding that is not zero
+  const gnu = (o, d) => tarMember({ magic: 'ustar  \0', ...o }, d);
+  assert.deepEqual(tarKinds(Buffer.concat([gnu({ name: '././@LongLink', type: 'L' }, 'x\0'), gnu({ name: '././@LongLink', type: 'L' }, 'y\0'), gnu({ name: 'z' }, 'z'), TAR_END])), ['repeated-extension']);
+  assert.deepEqual(tarKinds(Buffer.concat([tarHeader({ name: 'd/', type: '5', size: 512 }), Buffer.alloc(512, 0x41), TAR_END])), ['size-ignored', 'bad-checksum']);
+  const pad = Buffer.concat([a, TAR_END]); pad[520] = 0x41;
+  assert.deepEqual(tarKinds(pad), ['padding-not-zero']);
+  // names that leave the directory; a number that is not octal; an extension with no member
+  assert.deepEqual(tarKinds(Buffer.concat([tarMember({ name: '../evil' }, 'x'), TAR_END])), ['unsafe-path']);
+  const num = tarHeader({ name: 'n' }); num.write('0000+44\0', 100, 'latin1'); tarSum(num);
+  assert.deepEqual(tarKinds(Buffer.concat([num, TAR_END])), ['bad-number']);
+  assert.deepEqual(tarKinds(Buffer.concat([paxMember([['path', 'x']]), TAR_END])), ['extension-without-member']);
+  assert.deepEqual(tarKinds(Buffer.from('not a tar')), ['unclosed-tag', 'header-cut-off', 'no-end-marker']);
+});
+
+test('tar: lossless on seeded random cuts, flips and copied blocks', () => {
+  const t = Buffer.concat([paxMember([['comment', 'c']], 'g'), tarMember({ name: 'a.txt' }, 'alpha\n'),
+    paxMember([['path', 'long/'.repeat(30)], ['size', '700']]), tarHeader({ name: 'b', size: 0 }), Buffer.alloc(1024, 0x62),
+    tarMember({ name: '././@LongLink', type: 'L', magic: 'ustar  \0' }, 'gnu/name\0'), tarMember({ name: 'g', magic: 'ustar  \0' }, 'g'), TAR_END]);
+  let seed = 11;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let n = 0; n < 1500; n++) {
+    let b = Buffer.from(t);
+    for (let k = 1 + rnd(4); k > 0; k--) {
+      const r = rnd(10);
+      const p = rnd(b.length + 1);
+      if (r < 3) b = b.subarray(0, p);
+      else if (r < 7 && b.length) b[Math.min(p, b.length - 1)] = rnd(256);
+      else { const q = rnd(b.length + 1) & ~511; b = Buffer.concat([b.subarray(0, p & ~511), b.subarray(q, q + 512 * (1 + rnd(3))), b.subarray(p & ~511)]); }
+    }
+    const s = b.toString('latin1');
+    assert.equal(tokenizeAs(s, 'tar').reconstruct(), s, b.toString('hex'));
+    reportView(s, 'tar');
+    outlineView(s, 'tar', 99, { clike: true });
+  }
+});
+
 test('qmd: CommonMark spec — every example lossless, block structure as pinned', () => {
   const rs = runSpec();
   assert.equal(rs.length, 652);
