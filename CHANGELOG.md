@@ -48,9 +48,37 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 the first binary format: zip (#117), the format ideas written down
 (#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
 split into modules of their own (#121), cut as **v0.15.0**. After it,
-tar, where readers disagree (#123), and PDF.
+tar, where readers disagree (#123), PDF (#124), and zip's own
+disagreements.
 
-## Unreleased — pdf: objects, streams, the xref against the bytes
+## Unreleased — zip: where zip readers disagree
+
+- Tar's lesson applied to zip: its two views — the local headers a
+  streaming reader follows, the directory an extractor uses — were
+  already compared; now also what makes two readers list different files.
+  New findings: two directory entries of one name (`duplicate-name`),
+  entries sharing or overlapping their bytes (`overlapping-entries`, the
+  non-recursive zip bomb's construction), an end record outside the
+  entries' data (`multiple-end-records`, e.g. in the archive comment,
+  which a search from the end finds first), a Unicode Path extra that
+  names another path or whose CRC is stale (`unicode-path-mismatch`; the
+  extra spelling out a CP437 name in UTF-8 is its ordinary use, not a
+  finding), a zip64 placeholder with no zip64 extra and a zip64 end
+  record that disagrees with the classic one, a stored entry sized only
+  by its descriptor (`stored-with-descriptor`: a streaming reader cannot
+  find its end), a name flagged UTF-8 that is not, and names that leave
+  the extraction directory (`unsafe-path`, shared with tar through
+  `bytes.js`). `header-mismatch` now also compares the method and the
+  encryption and UTF-8 flags.
+- Checked locally: 94 real archives (Office templates, NuGet packages, a
+  wheel, zips; git archive, Windows' bsdtar, Python's zipfile, PowerShell's
+  Compress-Archive) lossless, one finding: Windows PowerShell 5.1's
+  Compress-Archive writes `data\België.txt` with backslashes, which
+  `unzip` elsewhere takes as part of the name (`unsafe-path`, rightly). A
+  20,000-case fuzz seeded from them. 1 test with the zip writer, which
+  gains extra fields, flags and raw names.
+
+## PR #124 — pdf: objects, streams, the xref against the bytes · 2026-12-04
 
 - A new `pdf` mode (`tokenizePdf`, `.pdf`), read as bytes. Inside an
   object the token language: names (I), integers (N), reals (D), literal
