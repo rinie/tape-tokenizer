@@ -792,9 +792,9 @@ skeleton, fold the routine.
 
 > **Ideas** — collected here so they are not lost in a CHANGELOG footnote.
 > Each would be its own PR, with a synthetic sample and a fuzz like the
-> ics, eml and zip modes. **EXIF, PNG and tar are built** (the `jpeg`,
-> `tiff`, `png` and `tar` modes): their rows below are kept as the plan
-> they followed.
+> ics, eml and zip modes. **EXIF, PNG, tar and PDF are built** (the
+> `jpeg`, `tiff`, `png`, `tar` and `pdf` modes): their rows below are kept
+> as the plan they followed.
 
 The modes so far split into text formats with named structure (ics, eml)
 and the first binary one (zip, read as latin1: one char per byte, so tape
@@ -807,7 +807,7 @@ below fit one of those two molds.
 |---|---|---|
 | **EXIF** (JPEG, also TIFF/HEIC) — *built: `jpeg`, `tiff`* | JPEG as a chain of marker segments (`FFD8`, `APPn` with lengths, `SOS` then entropy-coded data to `FFD9`); the EXIF block in `APP1` (`Exif\0\0`) is a TIFF structure: byte order (`II`/`MM`), IFD0 linking to the Exif, GPS and interop IFDs and to IFD1 (the thumbnail), each IFD a list of tag/type/count/value-or-offset entries — an offset-linked graph like zip's directory | offsets outside the block or overlapping, an IFD chain that loops, counts that overrun, a segment length past the file's end, data after `FFD9`, a thumbnail that is not a JPEG; and the values people ask about: **Orientation (0x0112)**, DateTimeOriginal, camera model, GPS — the orientation tag is what photo-rotation fixes turn on |
 | **PNG** — *built: `png`* | a signature, then length-tagged chunks (`IHDR` … `IDAT` … `IEND`) | a CRC that does not match a chunk, chunks after `IEND`, a missing `IHDR`, critical chunks out of order |
-| **PDF** | text and binary mixed: objects (`n 0 obj` … `endobj`), streams with a declared `/Length`, a cross-reference table at the end pointing at object offsets — again a directory that can disagree with what it lists | xref offsets that miss their object, a `/Length` that is wrong, incremental updates layered on top, objects nothing references |
+| **PDF** — *built: `pdf`* | text and binary mixed: objects (`n 0 obj` … `endobj`), streams with a declared `/Length`, a cross-reference table at the end pointing at object offsets — again a directory that can disagree with what it lists | xref offsets that miss their object, a `/Length` that is wrong, incremental updates layered on top, objects nothing references |
 | **tar** — *built: `tar`* | 512-byte headers, each followed by its data padded to 512, two zero blocks at the end; no directory | a header checksum that fails, data cut off, missing end blocks — and, as built, where readers disagree (below) |
 
 **What tar turned out to be.** The plan above called tar the easy one. It
@@ -822,6 +822,20 @@ every framing and name case the minefield rejects gets one, no case it
 accepts does. Its order/state cases (hardlinks, duplicate paths, paths
 through symlinks) are about the tree an extractor builds, not the bytes,
 and stay out.
+
+**What PDF turned out to be.** The first format that is a token
+language as much as a file layout: inside an object it is PostScript's
+syntax — names, numbers, nested strings, `<< >>` and `[ ]` — so it goes on
+the tape the way the code languages do (whitespace and comments as tokens,
+dicts linked like tags, arrays like brackets), while the file around it is
+laid out like the binary formats (objects as elements, the xref's entries
+as fixed-width records, offsets that must land). The two-views check is
+zip's again: the xref says where each object is, the bytes say where it
+really is, and readers that disagree repair silently by scanning for
+`obj`. A linearized file's first-page trailer says `startxref 0`, which
+readers ignore (Annex F); found on the first real files, now exempt.
+Compressed xref streams need inflating and the PNG predictor undone, so
+they are the view's, as zip's CRCs are.
 
 **Follow-ups to modes that exist**
 
@@ -840,6 +854,10 @@ and stay out.
 - **PNG follow-ups**: APNG's frames (`acTL`, `fcTL`, `fdAT`) as a
   structure of their own, the ICC profile in `iCCP`, XMP in an iTXt
   chunk through XML mode.
+- **PDF follow-ups**: objects inside object streams (inflate, then the
+  same tokenizer on the decompressed bytes), content streams as their own
+  token language (`BT /F1 12 Tf (Hello) Tj ET`), encrypted files' strings,
+  the outline following the page tree.
 - **tar follow-ups**: `.tar.gz`/`.tgz` (a gzip mode: header, deflate
   data, CRC and size, the tar inside read by the view), the minefield's
   tree cases as a report section, sparse files expanded.

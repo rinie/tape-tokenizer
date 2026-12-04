@@ -28,3 +28,4 @@
 *.tif  binary
 *.png  binary
 *.tar  binary
+*.pdf  binary
