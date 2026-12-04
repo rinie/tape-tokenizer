@@ -48,9 +48,43 @@ and after headings (#110), fewer > marks continuing a quoted paragraph
 the first binary format: zip (#117), the format ideas written down
 (#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
 split into modules of their own (#121), cut as **v0.15.0**. After it,
-tar, where readers disagree.
+tar, where readers disagree (#123), and PDF.
 
-## Unreleased — tar: members, extensions, where readers disagree
+## Unreleased — pdf: objects, streams, the xref against the bytes
+
+- A new `pdf` mode (`tokenizePdf`, `.pdf`), read as bytes. Inside an
+  object the token language: names (I), integers (N), reals (D), literal
+  and hex strings ("), keywords (k), whitespace and comments as tokens,
+  `<< >>` dicts linked as `dict { }`, arrays as brackets. Around them the
+  file's layout: `obj { … }` from `12 0 obj` to `endobj` (a missing endobj
+  closes zero-width where the next object starts), `stream { data }` with
+  the data one TEXT, `xref ~ … ~` with each 20-byte entry one TEXT,
+  `trailer` and `startxref` keywords, `%PDF-1.7` and each `%%EOF` as
+  keywords; bytes that are no PDF are TEXT up to the next line that
+  starts an object or section. A new class table, `TAG_CLASS_PDF`.
+- Findings, by byte offset, from comparing the xref with where the
+  objects are: an offset that misses its object (or every one shifted by
+  the same amount), an object no xref lists, a startxref or /Prev that
+  lands on no xref, xref entries not 20 bytes or fewer than the
+  subsection says; and from the bytes: a /Length that does not reach
+  endstream or is missing (the data then ends at endstream), a stream
+  keyword without an end of line, a stream or string cut off, a missing
+  endobj, stray, leading or trailing bytes, no header, no %%EOF.
+- `--report` inflates compressed xref streams (PDF 1.5; the PNG predictor
+  undone) and checks their offsets the same way, then sums up: version,
+  linearized, revisions, objects by /Type and in object streams, xref
+  tables and streams, the trailer, encryption, the Info dict (UTF-16 and
+  PDFDocEncoding text, dates). The outline is one line per object.
+- Fix found on real files: a linearized file's first-page trailer says
+  `startxref 0`, which readers ignore (ISO 32000 Annex F) — not a finding.
+- Synthetic `samples/sample.pdf` (one page, a content stream, a UTF-16
+  title, an incremental update replacing the Info dict); 4 tests with a
+  small PDF writer (an xref table or a compressed xref stream), including
+  a seeded fuzz (1500). Locally: 40 PDFs from Adobe Acrobat (linearized,
+  hybrid, xref streams, PDF 1.2–2.0) and 4 from Edge's print-to-PDF
+  lossless with no findings; a 30,000-case fuzz seeded from them.
+
+## PR #123 — tar: members, extensions, where readers disagree · 2026-12-04
 
 - A new `tar` mode (`tokenizeTar`, `.tar`), read as bytes like zip:
   `tar { … }` closed by its two zero blocks (record padding after them

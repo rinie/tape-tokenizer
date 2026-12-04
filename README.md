@@ -91,6 +91,17 @@ grammared into an AST.
   and the places tar readers disagree — ustar, GNU and pax mixed, a pax size
   that reframes the data, a lone zero block, names that leave the
   directory. Checked against every case of tar-minefield.
+- **PDF (`.pdf`).** The object syntax goes on the tape as the token
+  language it is — names, numbers, strings, `<< >>` dicts and `[ ]` arrays
+  inside `obj { … }` elements, streams as `stream { data }`, the xref table's
+  entries, the trailer — every byte kept. The outline is one line per object
+  (`3 0 obj << /Type /Page /Parent 2 0 R … >>`). Findings compare the xref
+  with where the objects really are, the way readers quietly repair it:
+  offsets that miss (or are all shifted), objects no xref lists, a
+  `/Length` that does not reach `endstream`, a missing `endobj`, stray or
+  trailing bytes. `--report` inflates compressed xref streams (PDF 1.5) to
+  check them too, and sums up revisions, objects by `/Type` and the Info
+  dict.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -158,6 +169,10 @@ node tdump.js --outline 99 --clike samples\sample.tar
                                 :: tar: pax: path="…" then file "…": 55 bytes, 0644, …
 node tdump.js --report samples\sample.tar
                                 :: findings by byte offset, format, members, the end
+node tdump.js --outline 99 samples\sample.pdf
+                                :: pdf: 3 0 obj << /Type /Page … >>, xref, trailer, %%EOF
+node tdump.js --report samples\sample.pdf
+                                :: findings by byte offset, revisions, xref checked, Info
 node tdump.js --outline 99 samples\sample.jpg
                                 :: jpeg: image { APP1 "Exif" { tiff (big-endian) {
                                 :: IFD0 { Orientation: 6 (rotate 90 CW) … } … } } }
@@ -204,15 +219,15 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      single pass; tag byte IS the mnemonic
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
-                     structure], iCalendar/vCard, MIME email, zip, tar, JPEG
-                     and TIFF with EXIF, PNG [binary, read as latin1] —
+                     structure], iCalendar/vCard, MIME email, zip, tar, PDF,
+                     JPEG and TIFF with EXIF, PNG [binary, read as latin1] —
                      Python/YAML via the indentation bracket family :{ }: );
                      the code languages live here, the document and binary
                      formats in formats/
 tape-defs.js         the tape's shared vocabulary: classes, structural tag
                      bytes, tag byte → class tables (unilexer + formats/)
 formats/             one module per document or binary format — qmd, ics,
-                     eml, zip, tar, image (jpeg/tiff/png): the tokenizer (a
+                     eml, zip, tar, pdf, image (jpeg/tiff/png): the tokenizer (a
                      UniLexer method), and beside it <name>.view.js, how
                      tdump shows it (outline lines, --report checks and
                      summary)
@@ -260,8 +275,8 @@ ride on layer 2.
 - [`docs/tape-parser-design-decisions.md`](docs/tape-parser-design-decisions.md)
   — the living design spine: philosophy (Postel's Law + Chesterton's Fence), the
   recognition taxonomy (§2a), and future directions (§13: def/use, value/index,
-  structure-aware merge; §13g: formats on the list — PDF, tar, and follow-ups
-  to the ics, eml, zip, jpeg and png modes; EXIF, PNG and tar since built).
+  structure-aware merge; §13g: formats on the list, and follow-ups
+  to the ics, eml, zip, jpeg and png modes; EXIF, PNG, tar and PDF since built).
 - [`docs/lexical-tables-findings.md`](docs/lexical-tables-findings.md) — what
   validating tables against real files revealed (harvested-table holes, the
   `<…>` include hazard, the resolved JS regex hole).

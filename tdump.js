@@ -37,11 +37,12 @@ import { view as icsView } from './formats/ics.view.js';
 import { view as emlView } from './formats/eml.view.js';
 import { view as zipView } from './formats/zip.view.js';
 import { view as tarView } from './formats/tar.view.js';
+import { view as pdfView } from './formats/pdf.view.js';
 import { view as imageView } from './formats/image.view.js';
 
 // each document or binary format's view, next to its tokenizer in formats/:
 // its outline lines (view.line), and what --report adds (view.report)
-const VIEWS = { ics: icsView, eml: emlView, zip: zipView, tar: tarView, jpeg: imageView, tiff: imageView, png: imageView };
+const VIEWS = { ics: icsView, eml: emlView, zip: zipView, tar: tarView, pdf: pdfView, jpeg: imageView, tiff: imageView, png: imageView };
 
 import { VERSION } from './version.js';
 
@@ -102,6 +103,10 @@ OPTIONS
                    symlink "latest" → "data/totals.csv"), pax and GNU
                    extension headers as lines of their own (pax:
                    path="…", mtime="…"; longname: "…"); times in UTC.
+                   pdf (read as bytes): each object one line (12 0 obj
+                   << /Type /Page /Parent 2 0 R … >>, a stream as stream
+                   <N bytes>), xref: N entries, the trailer with its dict,
+                   startxref, %PDF-1.7 and each %%EOF.
                    jpeg / tiff (read as bytes): image { … } from SOI to
                    EOI, each segment one line (SOF0 (baseline): 4000×3000,
                    3 components, 8-bit), APP1 "Exif" { tiff (big-endian)
@@ -131,6 +136,14 @@ OPTIONS
                    block, no end, bytes after it, padding not zero, names
                    not UTF-8 or leaving the directory, sparse files,
                    a header or data cut off;
+                   pdf, by byte offset: an xref offset that misses its
+                   object (or all shifted alike), an object no xref
+                   lists, a startxref or /Prev that misses, xref entries
+                   that are not 20 bytes or fewer than said, a /Length
+                   that does not reach endstream or is missing, a stream
+                   cut off, a missing endobj, stray, leading or trailing
+                   bytes, no header, no %%EOF; compressed xref streams
+                   are inflated and checked the same way;
                    jpeg / tiff, by byte offset: leading or trailing bytes,
                    bytes that are no marker, a segment cut off or with a
                    bad length, a bad TIFF header, an offset outside the
@@ -146,12 +159,15 @@ OPTIONS
                    multipart nesting, attachments, line ends; for zip:
                    entries by method, sizes, CRCs checked; for tar: the
                    format, members by kind, extension headers, pax
-                   keywords, the end and its padding; for jpeg /
+                   keywords, the end and its padding; for pdf: version,
+                   revisions, objects by /Type, xref tables and streams
+                   with their offsets checked, the trailer, encryption,
+                   the Info dict (title, producer, dates); for jpeg /
                    tiff: images and their sizes, segments, directories,
                    camera, Orientation, dates, GPS; for png: size, chunks,
                    CRCs, image data, text chunks, EXIF.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
-                   json5 | qmd | ics | eml | zip | tar | jpeg | tiff | png. Default: detect from the
+                   json5 | qmd | ics | eml | zip | tar | pdf | jpeg | tiff | png. Default: detect from the
                    file extension (.xml/.svg -> xml, .html/.htm -> html,
                    .rs -> rust, .sql/.pks/.pkb -> sql [Oracle], .py -> py,
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
@@ -159,7 +175,7 @@ OPTIONS
                    .ics/.vcf -> ics [iCalendar, vCard],
                    .eml/.mht/.mhtml -> eml [MIME email],
                    .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
-                   zip, .tar -> tar, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
+                   zip, .tar -> tar, .pdf -> pdf, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
                    raw files (.dng/.nef/.cr2/.arw/.rw2/.orf/.pef) -> tiff,
                    .png/.apng -> png, else js).
   -h, --help       Show this help and exit.

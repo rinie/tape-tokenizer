@@ -110,4 +110,15 @@ const TAG_CLASS_QMD = TAG_CLASS_XML.slice();
 TAG_CLASS_QMD[0x5B] = KLASS.BRACKET;
 TAG_CLASS_QMD[0x5D] = KLASS.BRACKET;
 
-export { TAG_IMPLIED, KLASS, KLASS_NAME, TAG_WS, TAG_NL, TAG_INDENT, TAG_DEDENT, TAG_COMMENT, TAG_COMMENT_ML, T_EXTKW, TAG_CLASS, INTERNED, TAG_CLASS_XML, TAG_CLASS_QMD };
+// pdf rides the XML table too — objects, dicts, streams and xref sections
+// are elements ({ } ~ with their name), arrays brackets — plus the token
+// language inside objects: names (I), integers (N), reals (D), strings
+// literal and hex ("), keywords (k: true, null, R, trailer, %%EOF, …)
+const TAG_CLASS_PDF = TAG_CLASS_XML.slice();
+TAG_CLASS_PDF[0x5B] = KLASS.BRACKET;
+TAG_CLASS_PDF[0x5D] = KLASS.BRACKET;
+TAG_CLASS_PDF[T.NUMBER] = KLASS.NUMBER;
+TAG_CLASS_PDF[T.DOUBLE] = KLASS.NUMBER;
+TAG_CLASS_PDF[0x6B] = KLASS.KEYWORD;
+
+export { TAG_IMPLIED, KLASS, KLASS_NAME, TAG_WS, TAG_NL, TAG_INDENT, TAG_DEDENT, TAG_COMMENT, TAG_COMMENT_ML, T_EXTKW, TAG_CLASS, INTERNED, TAG_CLASS_XML, TAG_CLASS_QMD, TAG_CLASS_PDF };
