@@ -83,6 +83,14 @@ grammared into an AST.
   `--report` adds chunk-order findings (IHDR not first, IDAT split,
   PLTE after IDAT, unknown critical chunks), checks every CRC-32, and
   inflates the image data against the size IHDR gives.
+- **Tar archives (`.tar`).** `tar { … }` closed by its two zero blocks, an
+  element per header named for its type (`file`, `dir`, `symlink`, `pax`,
+  `longname`, …), pax and GNU extension headers where they lie, and their
+  effect resolved once by the spec: the outline shows the name and size each
+  member really gets. Findings are damage (checksums, cut-off data, no end)
+  and the places tar readers disagree — ustar, GNU and pax mixed, a pax size
+  that reframes the data, a lone zero block, names that leave the
+  directory. Checked against every case of tar-minefield.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -146,12 +154,16 @@ node tdump.js --outline 99 --clike samples\sample.zip
                                 :: directory { file "…": … @ 127 }, the archive comment
 node tdump.js --report samples\sample.zip
                                 :: findings by byte offset, entries by method, CRCs
-node tdump.js --outline 99 samplessample.jpg
+node tdump.js --outline 99 --clike samples\sample.tar
+                                :: tar: pax: path="…" then file "…": 55 bytes, 0644, …
+node tdump.js --report samples\sample.tar
+                                :: findings by byte offset, format, members, the end
+node tdump.js --outline 99 samples\sample.jpg
                                 :: jpeg: image { APP1 "Exif" { tiff (big-endian) {
                                 :: IFD0 { Orientation: 6 (rotate 90 CW) … } … } } }
-node tdump.js --report samplessample.jpg
+node tdump.js --report samples\sample.jpg
                                 :: findings by byte offset, size, segments, EXIF facts
-node tdump.js --report samplessample.png
+node tdump.js --report samples\sample.png
                                 :: png: chunks, CRCs, image data inflated, text, EXIF
 node tfreq.js src\              :: token/operator-role frequencies over a tree
 node tfind.js -u 2 "PRINT?rawJob=true" "openapi-exploration\transsmart\Transsmart APIv2.postman_collection.json"
@@ -192,15 +204,15 @@ unilexer.js          ONE lexer, ONE tape: value pools + structural links in a
                      single pass; tag byte IS the mnemonic
                      (JS, XML, HTML, Rust, Oracle SQL/PLSQL, Python, YAML,
                      JSON5 [also accepts plain JSON], Quarto qmd [block
-                     structure], iCalendar/vCard, MIME email, zip, JPEG and
-                     TIFF with EXIF, PNG [binary, read as latin1] —
+                     structure], iCalendar/vCard, MIME email, zip, tar, JPEG
+                     and TIFF with EXIF, PNG [binary, read as latin1] —
                      Python/YAML via the indentation bracket family :{ }: );
                      the code languages live here, the document and binary
                      formats in formats/
 tape-defs.js         the tape's shared vocabulary: classes, structural tag
                      bytes, tag byte → class tables (unilexer + formats/)
 formats/             one module per document or binary format — qmd, ics,
-                     eml, zip, image (jpeg/tiff/png): the tokenizer (a
+                     eml, zip, tar, image (jpeg/tiff/png): the tokenizer (a
                      UniLexer method), and beside it <name>.view.js, how
                      tdump shows it (outline lines, --report checks and
                      summary)
@@ -249,7 +261,7 @@ ride on layer 2.
   — the living design spine: philosophy (Postel's Law + Chesterton's Fence), the
   recognition taxonomy (§2a), and future directions (§13: def/use, value/index,
   structure-aware merge; §13g: formats on the list — PDF, tar, and follow-ups
-  to the ics, eml, zip, jpeg and png modes; EXIF and PNG since built).
+  to the ics, eml, zip, jpeg and png modes; EXIF, PNG and tar since built).
 - [`docs/lexical-tables-findings.md`](docs/lexical-tables-findings.md) — what
   validating tables against real files revealed (harvested-table holes, the
   `<…>` include hazard, the resolved JS regex hole).
