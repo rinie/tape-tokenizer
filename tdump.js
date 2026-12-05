@@ -106,7 +106,8 @@ OPTIONS
                    pdf (read as bytes): each object one line (12 0 obj
                    << /Type /Page /Parent 2 0 R … >>, a stream as stream
                    <N bytes>), xref: N entries, the trailer with its dict,
-                   startxref, %PDF-1.7 and each %%EOF.
+                   startxref, %PDF-1.7 and each %%EOF; an object
+                   stream's objects one level deeper, decoded.
                    jpeg / tiff (read as bytes): image { … } from SOI to
                    EOI, each segment one line (SOF0 (baseline): 4000×3000,
                    3 components, 8-bit), APP1 "Exif" { tiff (big-endian)
@@ -150,7 +151,11 @@ OPTIONS
                    that does not reach endstream or is missing, a stream
                    cut off, a missing endobj, stray, leading or trailing
                    bytes, no header, no %%EOF; compressed xref streams
-                   are inflated and checked the same way;
+                   are inflated and checked the same way; object streams
+                   are decoded: a header or offsets that do not hold, an
+                   xref entry naming another object stream or index than
+                   the one holding the object, an object stream inside
+                   one;
                    jpeg / tiff, by byte offset: leading or trailing bytes,
                    bytes that are no marker, a segment cut off or with a
                    bad length, a bad TIFF header, an offset outside the

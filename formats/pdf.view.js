@@ -4,9 +4,10 @@
 // (a compressed xref stream's offsets, PDF 1.5) and a summary. A view reads
 // the tape, never changes it.
 
-import { inflateSync } from 'node:zlib';
 import { KLASS } from '../tape-defs.js';
 import { bytesLabel } from '../bytes.js';
+import { decodeStream } from '../codecs/pdf-filters.js';
+import { tokenizeAs } from '../unilexer.js';
 
 const isWs = (c) => c === 0 || c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
 const isDelim = (c) => '()<>[]{}/%'.includes(String.fromCharCode(c));
@@ -148,7 +149,15 @@ function line(ctx, t, s) {
   const lex = u.lexemeOf(t);
   if (s.klass === KLASS.TAG && u.tagOf(t) === 0x7B && s.isOpener && lex === 'obj') {
     const head = /^(\d+)[\0\t\n\f\r ]+(\d+)/.exec(u.rawOf(t));
-    return { text: `${head ? `${head[1]} ${head[2]}` : '?'} obj ${render(u, t + 1, s.link)}${u.tagOf(s.link) === 0x7E ? ' (no endobj)' : ''}`, next: s.link + 1 };
+    let text = `${head ? `${head[1]} ${head[2]}` : '?'} obj ${render(u, t + 1, s.link)}${u.tagOf(s.link) === 0x7E ? ' (no endobj)' : ''}`;
+    // an object stream: the objects in it, one level deeper
+    const stm = objectStreams(u, u.src).get(u.offsetOf(t));
+    if (stm && s.d + 1 < s.maxDepth) {
+      const indent = '\n' + '  '.repeat(s.d + 1);
+      for (const e of stm.entries) text += `${indent}${e.num} 0 obj ${stm.u ? render(stm.u, e.from, e.to) : ''}`;
+      for (const f of stm.errors) text += `${indent}(${f.kind}: ${f.char})`;
+    }
+    return { text, next: s.link + 1 };
   }
   if (s.klass === KLASS.TAG && u.tagOf(t) === 0x7B && s.isOpener && lex === 'xref') {
     const x = ctx.xref.get(u.offsetOf(t));
@@ -174,6 +183,58 @@ function line(ctx, t, s) {
   return null;
 }
 
+// ── streams decoded ──
+// a stream object's data with its filters undone (codecs/pdf-filters.js)
+function streamData(src, o, d = dictOf(src, o)) {
+  if (!o.stream) throw new Error('no stream');
+  const list = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
+  const filters = list(d.get('Filter')).map((f) => nameOf(f) ?? String(f));
+  const parms = list(d.get('DecodeParms')).map((p) => (p instanceof Map ? Object.fromEntries(p) : {}));
+  return decodeStream(Buffer.from(src.slice(o.stream[0], o.stream[1]), 'latin1'), filters, parms);
+}
+
+// An object stream (PDF 1.5, /Type /ObjStm): its data decoded, the header
+// of /N pairs (object number, offset from /First), and the objects in it,
+// each with its value's span in the data. The data is tokenized as PDF on a
+// tape of its own (never the file's), for the outline to render. Problems
+// are in .errors, as findings at the object stream's offset.
+function objectStream(src, o, d) {
+  const stm = { num: o.num, at: o.at, entries: [], errors: [] };
+  const err = (kind, char) => stm.errors.push({ kind, char: `object stream ${o.num}: ${char}`, offset: o.at });
+  try { stm.data = streamData(src, o, d).toString('latin1'); } catch (e) { err('objstm-unreadable', e.message); return stm; }
+  const n = d.get('N');
+  const first = d.get('First');
+  if (typeof n !== 'number' || typeof first !== 'number' || first > stm.data.length) { err('objstm-bad-header', `/N ${n} /First ${first}, ${stm.data.length} bytes`); return stm; }
+  const ints = stm.data.slice(0, first).trim().split(/[\0\t\n\f\r ]+/).filter(Boolean);
+  if (ints.length < 2 * n || ints.slice(0, 2 * n).some((x) => !/^\d+$/.test(x))) { err('objstm-bad-header', `/N ${n} but ${ints.length} numbers before /First`); return stm; }
+  for (let i = 0; i < n; i++) stm.entries.push({ num: Number(ints[2 * i]), index: i, start: first + Number(ints[2 * i + 1]) });
+  let bad = 0;
+  stm.entries.forEach((e, i) => {
+    const next = stm.entries[i + 1];
+    e.end = next && next.start > e.start ? next.start : stm.data.length;
+    if (e.start >= stm.data.length || (next && next.start <= e.start)) { if (!bad++) err('objstm-offset-mismatch', `object ${e.num} at ${e.start - first}`); }
+  });
+  stm.u = tokenizeAs(stm.data, 'pdf');
+  // a token index by offset into the data, for each entry's span
+  const at = (off) => { let lo = 0, hi = stm.u.length; while (lo < hi) { const m = (lo + hi) >> 1; if (stm.u.offsetOf(m) < off) lo = m + 1; else hi = m; } return lo; };
+  for (const e of stm.entries) { e.from = at(e.start); e.to = at(e.end); }
+  return stm;
+}
+
+// every object stream of the file, once per tape
+const STREAMS = new WeakMap();
+function objectStreams(u, src) {
+  if (STREAMS.has(u)) return STREAMS.get(u);
+  const all = new Map();
+  for (const o of u.pdf ? u.pdf.objects : []) {
+    if (!o.stream || !o.dict) continue;
+    const d = dictOf(src, o);
+    if (nameOf(d.get('Type')) === 'ObjStm') all.set(o.at, objectStream(src, o, d));
+  }
+  STREAMS.set(u, all);
+  return all;
+}
+
 // ── --report ──
 // a compressed xref stream's entries (PDF 1.5): inflated, the PNG
 // predictor undone, rows of /W widths
@@ -181,35 +242,7 @@ function xrefStreamEntries(src, o) {
   const d = dictOf(src, o);
   const w = d.get('W');
   if (!Array.isArray(w) || w.length !== 3 || w.some((x) => typeof x !== 'number')) throw new Error('no /W');
-  let data = Buffer.from(src.slice(o.stream[0], o.stream[1]), 'latin1');
-  const filter = nameOf(d.get('Filter')) ?? (Array.isArray(d.get('Filter')) ? nameOf(d.get('Filter')[0]) : null);
-  if (filter === 'FlateDecode') data = inflateSync(data);
-  else if (filter) throw new Error(`filter ${filter}`);
-  const parms = d.get('DecodeParms') instanceof Map ? d.get('DecodeParms') : new Map();
-  const pred = parms.get('Predictor') ?? 1;
-  if (pred >= 10) {
-    const cols = (parms.get('Columns') ?? 1) * (parms.get('Colors') ?? 1) * (parms.get('BitsPerComponent') ?? 8) / 8;
-    const bpp = Math.max(1, (parms.get('Colors') ?? 1) * (parms.get('BitsPerComponent') ?? 8) / 8);
-    const out = Buffer.alloc(Math.floor(data.length / (cols + 1)) * cols);
-    let prev = Buffer.alloc(cols);
-    for (let i = 0, r = 0; i + cols + 1 <= data.length; i += cols + 1, r += cols) {
-      const f = data[i];
-      for (let k = 0; k < cols; k++) {
-        const a = k >= bpp ? out[r + k - bpp] : 0;
-        const b = prev[k];
-        const c = k >= bpp ? prev[k - bpp] : 0;
-        const x = data[i + 1 + k];
-        let v = x;
-        if (f === 1) v = x + a;
-        else if (f === 2) v = x + b;
-        else if (f === 3) v = x + ((a + b) >> 1);
-        else if (f === 4) { const pp = a + b - c; const pa = Math.abs(pp - a); const pb = Math.abs(pp - b); const pc = Math.abs(pp - c); v = x + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c); }
-        out[r + k] = v & 0xFF;
-      }
-      prev = out.subarray(r, r + cols);
-    }
-    data = out;
-  } else if (pred !== 1) throw new Error(`predictor ${pred}`);
+  const data = streamData(src, o, d);
   const size = typeof d.get('Size') === 'number' ? d.get('Size') : 0;
   const index = Array.isArray(d.get('Index')) ? d.get('Index') : [0, size];
   const row = w[0] + w[1] + w[2];
@@ -235,7 +268,7 @@ function report(u, lang, src) {
   const listed = new Set();
   const badList = [];
   for (const x of pdf.xrefs) for (const e of x.entries) { entries++; if (e.type !== 'n') continue; inUse++; listed.add(e.num); const m = objAt(src, e.off); if (m && Number(m[1]) === e.num) ok++; else bad++; }
-  let inObjStm = 0;
+  const packedRefs = [];
   for (const o of pdf.xrefStreams) {
     if (!o.stream) continue;
     let es;
@@ -248,26 +281,48 @@ function report(u, lang, src) {
         const m = objAt(src, e.f2);
         if (m && Number(m[1]) === e.num) ok++;
         else { bad++; badList.push({ num: e.num, off: e.f2, at: o.at }); }
-      } else if (e.type === 2) { inUse++; inObjStm++; listed.add(e.num); }
+      } else if (e.type === 2) { inUse++; listed.add(e.num); packedRefs.push({ num: e.num, stm: e.f2, index: e.f3, at: o.at }); }
     }
   }
   for (const e of badList.slice(0, 20)) findings.push({ kind: 'xref-offset-mismatch', char: `object ${e.num} at ${e.off} (xref stream)`, offset: e.at });
   if (badList.length > 20) findings.push({ kind: 'xref-offset-mismatch', char: `and ${badList.length - 20} more (xref stream)`, offset: badList[20].at });
+  // object streams: their own damage, then the xref against what they hold
+  const stms = objectStreams(u, src);
+  const byNum = new Map();
+  for (const s of stms.values()) { findings.push(...s.errors); byNum.set(s.num, s); }
+  const packedNums = new Set(packedRefs.map((r) => r.num));
+  const mism = [];
+  for (const r of packedRefs) {
+    const s = byNum.get(r.stm);
+    if (packedNums.has(r.stm)) findings.push({ kind: 'objstm-in-objstm', char: `object ${r.num} in object stream ${r.stm}, itself in an object stream`, offset: r.at });
+    else if (!s) mism.push({ ...r, char: `object ${r.num}: object ${r.stm} is not an object stream` });
+    else if (s.entries.length && s.entries[r.index]?.num !== r.num) mism.push({ ...r, char: `object ${r.num}: index ${r.index} of object stream ${r.stm} holds ${s.entries[r.index]?.num ?? 'nothing'}` });
+  }
+  for (const m of mism.slice(0, 20)) findings.push({ kind: 'xref-objstm-mismatch', char: m.char, offset: m.at });
+  if (mism.length > 20) findings.push({ kind: 'xref-objstm-mismatch', char: `and ${mism.length - 20} more`, offset: mism[20].at });
   if (pdf.xrefStreams.length) {
-    const missing = pdf.objects.filter((o) => !listed.has(o.num));
-    for (const o of missing.slice(0, 20)) findings.push({ kind: 'object-not-in-xref', char: `${o.num} ${o.gen} obj`, offset: o.at });
+    const missing = pdf.objects.filter((o) => !listed.has(o.num)).map((o) => ({ char: `${o.num} ${o.gen} obj`, offset: o.at }));
+    for (const s of stms.values()) for (const e of s.entries) if (!listed.has(e.num)) missing.push({ char: `${e.num} 0 obj (in object stream ${s.num})`, offset: s.at });
+    for (const m of missing.slice(0, 20)) findings.push({ kind: 'object-not-in-xref', ...m });
   }
 
-  // objects by /Type, streams, object streams
+  // objects by /Type, streams, object streams (their objects counted too)
   const types = new Map();
+  const typeOf = (d) => { const ty = nameOf(d.get('Type')); if (ty) types.set(ty, (types.get(ty) || 0) + 1); };
   let streams = 0;
   let packed = 0;
   for (const o of pdf.objects) {
     if (o.stream) streams++;
-    const d = dictOf(src, o);
-    const ty = nameOf(d.get('Type'));
-    if (ty) types.set(ty, (types.get(ty) || 0) + 1);
-    if (ty === 'ObjStm' && typeof d.get('N') === 'number') packed += d.get('N');
+    typeOf(dictOf(src, o));
+  }
+  const packedAt = new Map();
+  for (const s of stms.values()) {
+    for (const e of s.entries) {
+      packed++;
+      packedAt.set(e.num, [s, e]);
+      const v = cos(s.data, e.start)[0];
+      if (v instanceof Map) typeOf(v);
+    }
   }
   // the trailer: the last classic one, or the last xref stream's dict
   const lastTrailer = [...pdf.trailers].reverse().find((t) => t.dict);
@@ -280,8 +335,9 @@ function report(u, lang, src) {
   if (infoRef && typeof infoRef === 'object' && 'ref' in infoRef) {
     const at = pdf.objOffsets.get(infoRef.ref);
     const o = pdf.objects.find((x) => x.at === at);
-    if (o && o.dict) {
-      const d = dictOf(src, o);
+    const inStm = packedAt.get(infoRef.ref);
+    const d = o && o.dict ? dictOf(src, o) : inStm ? cos(inStm[0].data, inStm[1].start)[0] : null;
+    if (d instanceof Map) {
       for (const k of ['Title', 'Author', 'Subject', 'Creator', 'Producer', 'CreationDate', 'ModDate']) {
         const v = d.get(k);
         if (v && typeof v === 'object' && 'str' in v) {
@@ -289,7 +345,7 @@ function report(u, lang, src) {
           info.push(`${k} ${/Date$/.test(k) ? pdfDate(s) : JSON.stringify(short(s, 60))}`);
         }
       }
-    } else if (inObjStm) info.push('in an object stream (compressed)');
+    }
   }
   const revisions = pdf.eofs.length;
   const updates = Math.max(0, revisions - 1 - (pdf.linearized ? 1 : 0));
@@ -299,7 +355,7 @@ function report(u, lang, src) {
     lines: [
       'pdf:',
       `  version: ${pdf.version ?? 'none'}${pdf.linearized ? ', linearized' : ''}; %%EOF markers: ${revisions}${updates ? ` (incremental updates: ${updates})` : ''}`,
-      `  objects: ${pdf.objects.length} (streams ${streams}${types.size ? `; by /Type: ${list(types)}` : ''})${packed ? `; in object streams: ${packed}` : ''}`,
+      `  objects: ${pdf.objects.length} (streams ${streams}${types.size ? `; by /Type: ${list(types)}` : ''})${packed ? `; in ${stms.size} object stream${stms.size === 1 ? '' : 's'}: ${packed}` : ''}`,
       `  xref: ${pdf.xrefs.length} table${pdf.xrefs.length === 1 ? '' : 's'}, ${pdf.xrefStreams.length} stream${pdf.xrefStreams.length === 1 ? '' : 's'}; ${entries} entries, ${inUse} in use; offsets: ${ok} ok, ${bad} bad`,
       `  trailer: ${trailerBits.join(', ') || 'none'}; encrypted: ${td.has('Encrypt') ? 'yes' : 'no'}`,
       ...(info.length ? [`  info: ${info.join(', ')}`] : []),

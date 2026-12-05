@@ -118,7 +118,10 @@ grammared into an AST.
   `/Length` that does not reach `endstream`, a missing `endobj`, stray or
   trailing bytes. `--report` inflates compressed xref streams (PDF 1.5) to
   check them too, and sums up revisions, objects by `/Type` and the Info
-  dict.
+  dict. Object streams (PDF 1.5, where most objects of a modern PDF live)
+  are decoded: the outline shows their objects one level under them, and
+  the report checks them against the xref — the index the xref gives
+  against the object the stream holds there.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).

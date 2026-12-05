@@ -1427,12 +1427,25 @@ test('zstd: seeded random cuts and flips never throw', () => {
 });
 
 // a minimal PDF writer for the pdf tests: [[num, body]] laid out with an
-// xref table (or a compressed xref stream with the PNG Up predictor)
-const makePdf = (objs, { xrefStream = false } = {}) => {
+// xref table (or a compressed xref stream with the PNG Up predictor); with
+// packed, [[num, body, xrefIndex?]] go in an object stream numbered stm
+// (header written for them unless header is given), listed as xref-stream
+// type 2 entries (at xrefIndex when given, to make the two disagree)
+const makePdf = (objs, { xrefStream = false, packed = [], stm = 0, header } = {}) => {
   let out = '%PDF-1.7\n%\xE2\xE3\xCF\xD3\n';
   const offs = new Map();
   for (const [n, body] of objs) { offs.set(n, out.length); out += `${n} 0 obj\n${body}\nendobj\n`; }
-  const top = Math.max(...offs.keys());
+  if (packed.length) {
+    let bodies = '';
+    const pairs = [];
+    for (const [n, body] of packed) { pairs.push(`${n} ${bodies.length}`); bodies += body + '\n'; }
+    const head = (header ?? pairs.join(' ')) + '\n';
+    const data = deflateSync(Buffer.from(head + bodies, 'latin1')).toString('latin1');
+    offs.set(stm, out.length);
+    out += `${stm} 0 obj\n<< /Type /ObjStm /N ${packed.length} /First ${head.length} /Filter /FlateDecode /Length ${data.length} >>\nstream\n${data}\nendstream\nendobj\n`;
+  }
+  const inStm = new Map(packed.map(([n, , ix], i) => [n, ix ?? i]));
+  const top = Math.max(...offs.keys(), ...inStm.keys());
   if (!xrefStream) {
     const x = out.length;
     out += `xref\n0 ${top + 1}\n0000000000 65535 f \n`;
@@ -1447,7 +1460,7 @@ const makePdf = (objs, { xrefStream = false } = {}) => {
   let prev = Buffer.alloc(6);
   for (let n = 0; n <= xn; n++) {
     const r = Buffer.alloc(6);
-    if (offs.has(n)) { r[0] = 1; r.writeUInt32BE(offs.get(n), 1); } else { r[5] = 0xFF; }
+    if (offs.has(n)) { r[0] = 1; r.writeUInt32BE(offs.get(n), 1); } else if (inStm.has(n)) { r[0] = 2; r.writeUInt32BE(stm, 1); r[5] = inStm.get(n); } else { r[5] = 0xFF; }
     rows.push(Buffer.from([2]), Buffer.from(r.map((b, k) => (b - prev[k]) & 0xFF)));
     prev = r;
   }
@@ -1518,8 +1531,35 @@ test('pdf: a compressed xref stream (PDF 1.5) — inflated, its offsets checked'
   assert.deepEqual(pdfKinds(Buffer.from(s.replace('2 0 obj', ' 2 0 obj'), 'latin1')), ['xref-offset-mismatch', 'xref-offset-mismatch', 'xref-offset-mismatch', 'xref-offset-mismatch', 'startxref-mismatch']);
 });
 
+test('pdf: object streams (PDF 1.5) — the objects in them, checked against the xref', () => {
+  const objs = [[1, '<< /Type /Catalog /Pages 2 0 R >>'], [4, '<< /Length 21 >>\nstream\nBT (Hello, PDF) Tj ET\nendstream']];
+  const packed = [[2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'], [3, '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>']];
+  const p = makePdf(objs, { xrefStream: true, packed, stm: 5 });
+  assert.deepEqual(pdfKinds(p), []);
+  const s = p.toString('latin1');
+  const o = outlineView(s, 'pdf', 99).split('\n');
+  const at = o.findIndex((l) => l.startsWith('5 0 obj << /Type /ObjStm /N 2'));
+  assert.ok(at > 0, o.join('\n'));
+  assert.deepEqual(o.slice(at + 1, at + 3), ['  2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >>', '  3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >>']);
+  // folded at depth 1: the object stream's line alone
+  assert.ok(!outlineView(s, 'pdf', 1).includes('  2 0 obj'));
+  const r = reportView(s, 'pdf');
+  assert.match(r, /objects: 4 \(streams 3; by \/Type: .*Pages 1.*Page 1.*\); in 1 object stream: 2/);
+  // the xref says index 1 holds object 2; a header with too few numbers; offsets out of order
+  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed: [[2, packed[0][1], 1], [3, packed[1][1], 0]], stm: 5 })), ['xref-objstm-mismatch', 'xref-objstm-mismatch']);
+  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed, stm: 5, header: '2 0 3' })), ['objstm-bad-header']);
+  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed, stm: 5, header: '2 40 3 0' })), ['objstm-offset-mismatch']);
+  // the xref points into object 5, which is no object stream
+  const notStm = Buffer.from(s.replace('/Type /ObjStm', '/Type /ObjStX'), 'latin1');
+  assert.deepEqual(pdfKinds(notStm), ['xref-objstm-mismatch', 'xref-objstm-mismatch']);
+  // damaged compressed data
+  const i = s.indexOf('stream\n', s.indexOf('/ObjStm')) + 9;
+  const broken = Buffer.from(s.slice(0, i) + '\xFF\xFF\xFF\xFF' + s.slice(i + 4), 'latin1');
+  assert.deepEqual(pdfKinds(broken), ['objstm-unreadable']);
+});
+
 test('pdf: lossless on seeded random cuts, flips and copied runs', () => {
-  const seeds = [makePdf(PDF_OBJS), makePdf(PDF_OBJS, { xrefStream: true }), readFileSync('samples/sample.pdf')];
+  const seeds = [makePdf(PDF_OBJS), makePdf(PDF_OBJS, { xrefStream: true }), makePdf(PDF_OBJS.filter(([n]) => n !== 2 && n !== 3), { xrefStream: true, packed: PDF_OBJS.filter(([n]) => n === 2 || n === 3), stm: 5 }), readFileSync('samples/sample.pdf')];
   let seed = 5;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
   const bits = ['(', ')', '<<', '>>', '<', '>', '[', ']', '/', '%', 'stream\n', 'endstream', 'endobj', '7 0 obj', 'xref\n0 2\n', 'trailer', 'startxref\n9', '%%EOF', '\\'];

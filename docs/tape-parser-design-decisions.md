@@ -854,8 +854,10 @@ they are the view's, as zip's CRCs are.
 - **PNG follow-ups**: APNG's frames (`acTL`, `fcTL`, `fdAT`) as a
   structure of their own, the ICC profile in `iCCP`, XMP in an iTXt
   chunk through XML mode.
-- **PDF follow-ups**: objects inside object streams (inflate, then the
-  same tokenizer on the decompressed bytes), content streams as their own
+- **PDF follow-ups**: (objects inside object streams are built: the view
+  decodes each — the filters in `codecs/pdf-filters.js`, beside the file
+  codecs — and runs the same tokenizer on the decoded bytes, a tape of its
+  own the outline renders from, never the file's.) Content streams as their own
   token language (`BT /F1 12 Tf (Hello) Tj ET`), encrypted files' strings,
   the outline following the page tree.
 - **tar follow-ups**: the minefield's tree cases as a report section,
