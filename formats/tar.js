@@ -44,13 +44,69 @@ import { unsafePath, utf8ok } from '../bytes.js';
 // header's, an empty pax path/linkpath/size (a tombstone), a size on a type
 // that has no data, a lone zero block, no end, bytes after it, padding that
 // is not zero, names that are not UTF-8 or that leave the extraction
-// directory, a header or data cut off.
+// directory, a header or data cut off; fifos and devices, names that are a
+// dot, an empty name with a prefix, pax mode and ACL records, a base-256
+// mode; and, from a dry-run extraction (treeFindings), where two
+// extractors would write different trees.
 const TAR_KIND = {
   0: 'file', '\0': 'file', 7: 'file', 1: 'hardlink', 2: 'symlink', 3: 'chardev', 4: 'blockdev', 5: 'dir', 6: 'fifo',
   x: 'pax', g: 'pax-global', L: 'longname', K: 'longlink',
   S: 'sparse', D: 'dumpdir', V: 'volume', M: 'continued', N: 'oldlongname',
 };
 const NO_DATA = new Set(['1', '2', '3', '4', '5', '6']);
+
+// ── the tree an extractor would write ──
+// Members in order, as an extractor creates them: where two readers would
+// write different trees — a path reused as another kind (a symlink, then a
+// file: replace the link, or write through it?), a member under a symlink
+// or a file, a hardlink whose target is missing, later, itself, a symlink,
+// a directory, absolute, or written again after the link. A file written
+// twice and a directory listed twice or after its contents are ordinary.
+const TREE_KIND = { file: 'file', sparse: 'file', dir: 'dir', symlink: 'symlink', hardlink: 'hardlink', chardev: 'special', blockdev: 'special', fifo: 'special' };
+const norm = (n) => n.split('/').filter((c) => c && c !== '.').join('/');
+function treeFindings(members, found) {
+  const tree = new Map();                                       // path → { kind, mode, implied, links }
+  const left = new Map();                                       // path → members still to come there
+  for (const h of members) { const q = norm(h.name); left.set(q, (left.get(q) || 0) + 1); }
+  const find = (kind, char, h) => found.push({ kind, char, offset: h.at });
+  for (const h of members) {
+    const q = norm(h.name);
+    left.set(q, left.get(q) - 1);
+    if (!q) continue;
+    const kind = TREE_KIND[h.kind];
+    // the directories on the way: implied when new, a problem when a link or a file
+    const parts = q.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const a = parts.slice(0, i).join('/');
+      const e = tree.get(a);
+      if (!e) tree.set(a, { kind: 'dir', implied: true });
+      else if (e.kind === 'symlink') { find('through-symlink', `${q} (${a} is a symlink)`, h); break; }
+      else if (e.kind !== 'dir') { find('under-file', `${q} (${a} is a ${e.kind})`, h); break; }
+    }
+    const prev = tree.get(q);
+    if (kind === 'hardlink') {
+      const raw = h.linkname;
+      const t = norm(raw);
+      const tgt = tree.get(t);
+      if (!raw) { /* empty-link-target, reported with the header */ }
+      else if (raw.startsWith('/')) find('hardlink-absolute', raw, h);
+      else if (raw.endsWith('/')) find('hardlink-target-trailing-slash', raw, h);
+      else if (t === q) find('hardlink-to-itself', q, h);
+      else if (!tgt) find(left.get(t) > 0 ? 'hardlink-to-later-member' : 'hardlink-missing-target', `${q} → ${raw}`, h);
+      else if (tgt.kind === 'symlink' || tgt.kind === 'dir') find(`hardlink-to-${tgt.kind}`, `${q} → ${raw}`, h);
+      else {
+        if (h.mode !== undefined && tgt.mode !== undefined && (h.mode & 0o7777) !== (tgt.mode & 0o7777)) find('hardlink-mode-differs', `${q} ${(h.mode & 0o7777).toString(8)}, ${raw} ${(tgt.mode & 0o7777).toString(8)}`, h);
+        (tgt.links ||= []).push(q);
+      }
+    }
+    if (prev) {
+      const was = prev.implied ? 'implied dir' : prev.kind;
+      if (!(prev.kind === 'dir' && kind === 'dir') && !(was === 'file' && kind === 'file')) find('duplicate-path', `${was} then ${kind}: ${q}`, h);
+      else if (was === 'file' && prev.links?.length) find('hardlink-target-overwritten', `${q} (linked from ${prev.links.join(', ')})`, h);
+    }
+    tree.set(q, { kind, mode: h.mode });
+  }
+}
 
 export function tokenizeTar(src) {
   const tp = this._tape();
@@ -189,12 +245,18 @@ export function tokenizeTar(src) {
     const h = { at: p, kind, type, family: fam };
     h.name = src.slice(p, p + nulAt(p, 100));
     h.linkname = src.slice(p + 157, p + 157 + nulAt(p + 157, 100));
-    if (fam === 'ustar') { const pre = src.slice(p + 345, p + 345 + nulAt(p + 345, 155)); if (pre) h.name = h.name ? `${pre}/${h.name}` : pre; }
+    if (fam === 'ustar') {
+      const pre = src.slice(p + 345, p + 345 + nulAt(p + 345, 155));
+      // an empty name with a prefix: `dir/` to some readers, no name to others (fine for a directory)
+      if (pre && !h.name && type !== '5' && !(type in { x: 1, g: 1, L: 1, K: 1 })) found.push({ kind: 'prefix-without-name', char: `${kind} ${pre}/`, offset: p + 345 });
+      if (pre) h.name = h.name ? `${pre}/${h.name}` : pre;
+    }
     for (const [f, a, w] of [['name', p, 100], ['linkname', p + 157, 100]]) {
       const n = nulAt(a, w);
       if (n < w && !/^\0*$/.test(src.slice(a + n, a + w))) found.push({ kind: 'bytes-after-nul', char: f, offset: a + n });
     }
     h.mode = num(p + 100, 8, 'mode', p + 100);
+    if (b8(p + 100) & 0x80) found.push({ kind: 'mode-base256', offset: p + 100 });   // GNU allows it for sizes and times, readers differ for a mode
     h.uid = num(p + 108, 8, 'uid', p + 108);
     h.gid = num(p + 116, 8, 'gid', p + 116);
     const hsize = num(p + 124, 12, 'size', p + 124) ?? 0;
@@ -233,6 +295,14 @@ export function tokenizeTar(src) {
       if ((type === '1' || type === '2') && !h.linkname) found.push({ kind: 'empty-link-target', offset: p });
       if (type !== '5' && kind !== 'dumpdir' && h.name.endsWith('/')) found.push({ kind: 'trailing-slash', char: `${kind} ${h.name}`, offset: p });
       if ([...h.pax.keys()].some((k) => k.startsWith('GNU.sparse.') || k === 'SCHILY.realsize')) found.push({ kind: 'sparse-file', char: 'pax', offset: p });
+      // pax records some readers apply to the mode and others ignore: `mode` (no POSIX keyword), ACLs
+      if (h.pax.has('mode')) found.push({ kind: 'pax-mode', char: h.pax.get('mode'), offset: p });
+      const acl = [...h.pax.keys()].find((k) => k.startsWith('SCHILY.acl.') || /^(LIBARCHIVE|SCHILY)\.xattr\.system\.posix_acl/.test(k));
+      if (acl) found.push({ kind: 'pax-acl', char: acl, offset: p });
+      // fifos and devices: created, written as an empty file, or skipped
+      if (type === '3' || type === '4' || type === '6') found.push({ kind: 'special-file', char: `${kind} ${h.name}`, offset: p });
+      // a name that is `.` or ends in `/.` on what is no directory: the directory itself, or a file in it?
+      if (type !== '5' && kind !== 'dumpdir' && /(^|\/)\.\/?$/.test(h.name)) found.push({ kind: 'dot-name', char: `${kind} ${h.name}`, offset: p });
       if (!h.name) found.push({ kind: 'empty-name', offset: p });
       else if (unsafePath(h.name)) found.push({ kind: 'unsafe-path', char: h.name, offset: p });
       if (!utf8ok(h.name)) found.push({ kind: 'not-utf8', char: 'name', offset: p });
@@ -305,6 +375,7 @@ export function tokenizeTar(src) {
     p = member(p);
   }
   if (pending.length) found.push({ kind: 'extension-without-member', offset: pending[0] });
+  treeFindings([...headers.values()].filter((h) => TREE_KIND[h.kind]), found);
   depth--;
   let padding = 0;
   if (end >= 0) {
