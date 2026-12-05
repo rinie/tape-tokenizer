@@ -51,7 +51,34 @@ split into modules of their own (#121), cut as **v0.15.0**. After it,
 tar, where readers disagree (#123), PDF (#124), and zip's own
 disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
-After it, zstd in the same layer (#129).
+After it, zstd in the same layer (#129) and PDF object streams (#130).
+
+## PR #130 — pdf: object streams decoded and checked · 2026-12-05
+
+- Since PDF 1.5 most objects of a real file live in compressed object
+  streams (`/Type /ObjStm`); the outline showed only the few left outside.
+  Now the view decodes each object stream and runs the PDF tokenizer on
+  the decoded bytes, on a tape of its own, never the file's, so every
+  object it holds renders like any other, one level under its stream:
+  `  13 0 obj << /Count 3 /Kids [18 0 R 1 0 R 3 0 R] /Type /Pages >>`.
+- Stream filters move out of the view into `codecs/pdf-filters.js`
+  (FlateDecode with its PNG predictors, and now ASCIIHexDecode and
+  ASCII85Decode); the xref-stream check uses it too.
+- `--report` checks the object streams against the xref, the way a reader
+  that trusts one or the other would differ: an xref entry naming an
+  index that holds another object, or an object that is no object stream
+  (`xref-objstm-mismatch`); an object stream listed inside one
+  (`objstm-in-objstm`); a header without its /N number pairs
+  (`objstm-bad-header`), offsets out of order or past the data
+  (`objstm-offset-mismatch`), data that does not decode
+  (`objstm-unreadable`); objects in an object stream that no xref lists
+  (`object-not-in-xref`). Objects by `/Type` now count the packed objects,
+  and the Info dict is read when it is packed too.
+- In the wild: the 13 local PDFs with object streams (Adobe's and
+  others', up to 2,600 objects) decode without a finding, and a 3,000-case
+  fuzz of object streams and damaged PDFs never throws.
+- Tests: `makePdf` writes object streams; a new test covers the outline,
+  the report and each finding; the PDF fuzz gains an object-stream seed.
 
 ## PR #129 — zstd: .tar.zst through the codec layer · 2026-12-05
 
