@@ -155,7 +155,9 @@ OPTIONS
                    are decoded: a header or offsets that do not hold, an
                    xref entry naming another object stream or index than
                    the one holding the object, an object stream inside
-                   one;
+                   one; the page tree: a /Count that is not the number
+                   of pages below it, a /Parent that does not point back,
+                   a kid missing or no page, a loop, no /Pages;
                    jpeg / tiff, by byte offset: leading or trailing bytes,
                    bytes that are no marker, a segment cut off or with a
                    bad length, a bad TIFF header, an offset outside the
@@ -174,7 +176,9 @@ OPTIONS
                    keywords, the end and its padding; for pdf: version,
                    revisions, objects by /Type, xref tables and streams
                    with their offsets checked, the trailer, encryption,
-                   the Info dict (title, producer, dates); for jpeg /
+                   the Info dict (title, producer, dates), and the pages
+                   in order (size, rotation, contents, fonts,
+                   annotations, inherited as viewers do); for jpeg /
                    tiff: images and their sizes, segments, directories,
                    camera, Orientation, dates, GPS; for png: size, chunks,
                    CRCs, image data, text chunks, EXIF.

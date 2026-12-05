@@ -1563,15 +1563,44 @@ test('pdf: object streams (PDF 1.5) — the objects in them, checked against the
   assert.match(r, /objects: 4 \(streams 3; by \/Type: .*Pages 1.*Page 1.*\); in 1 object stream: 2/);
   // the xref says index 1 holds object 2; a header with too few numbers; offsets out of order
   assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed: [[2, packed[0][1], 1], [3, packed[1][1], 0]], stm: 5 })), ['xref-objstm-mismatch', 'xref-objstm-mismatch']);
-  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed, stm: 5, header: '2 0 3' })), ['objstm-bad-header']);
-  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed, stm: 5, header: '2 40 3 0' })), ['objstm-offset-mismatch']);
+  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed, stm: 5, header: '2 0 3' })), ['page-missing', 'objstm-bad-header']);
+  assert.deepEqual(pdfKinds(makePdf(objs, { xrefStream: true, packed, stm: 5, header: '2 40 3 0' })), ['page-missing', 'objstm-offset-mismatch']);
   // the xref points into object 5, which is no object stream
   const notStm = Buffer.from(s.replace('/Type /ObjStm', '/Type /ObjStX'), 'latin1');
-  assert.deepEqual(pdfKinds(notStm), ['xref-objstm-mismatch', 'xref-objstm-mismatch']);
+  assert.deepEqual(pdfKinds(notStm), ['page-missing', 'xref-objstm-mismatch', 'xref-objstm-mismatch']);
   // damaged compressed data
   const i = s.indexOf('stream\n', s.indexOf('/ObjStm')) + 9;
   const broken = Buffer.from(s.slice(0, i) + '\xFF\xFF\xFF\xFF' + s.slice(i + 4), 'latin1');
-  assert.deepEqual(pdfKinds(broken), ['objstm-unreadable']);
+  assert.deepEqual(pdfKinds(broken), ['page-missing', 'objstm-unreadable']);
+});
+
+test('pdf: the page tree — pages in order, what they inherit, where readers would differ', () => {
+  // two levels: a MediaBox and Resources inherited from the root, a rotated page
+  const tree = [[1, '<< /Type /Catalog /Pages 2 0 R >>'],
+    [2, '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 3 /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> >>'],
+    [3, '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>'], [4, '<< /Length 21 >>\nstream\nBT (Hello, PDF) Tj ET\nendstream'],
+    [5, '<< /Type /Pages /Parent 2 0 R /Kids [6 0 R 7 0 R] /Count 2 >>'],
+    [6, '<< /Type /Page /Parent 5 0 R /MediaBox [0 0 595 842] /Rotate 90 /Contents [4 0 R 4 0 R] /Annots [8 0 R] >>'],
+    [7, '<< /Type /Page /Parent 5 0 R >>'], [8, '<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] >>'],
+    [9, '<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+Helvetica >>']];
+  const p = makePdf(tree);
+  assert.deepEqual(pdfKinds(p), []);
+  const r = reportView(p.toString('latin1'), 'pdf').split('\n');
+  const at = r.indexOf('  pages: 3');
+  assert.deepEqual(r.slice(at + 1, at + 4), [
+    '    page 1: 3 0 obj, 612×792, contents 4 0 R, fonts F1 Helvetica',
+    '    page 2: 6 0 obj, 595×842, rotated 90, contents 4 0 R 4 0 R, fonts F1 Helvetica, annotations 1',
+    '    page 3: 7 0 obj, 612×792, no contents, fonts F1 Helvetica',
+  ]);
+  const swap = (a, b) => tree.map(([n, body]) => [n, body.replace(a, b)]);
+  assert.deepEqual(pdfKinds(makePdf(swap('/Count 3', '/Count 4'))), ['page-count-mismatch']);
+  assert.deepEqual(pdfKinds(makePdf(swap('/Parent 5 0 R >>', '/Parent 2 0 R >>'))), ['page-parent-mismatch']);
+  assert.deepEqual(pdfKinds(makePdf(swap('[6 0 R 7 0 R]', '[6 0 R 17 0 R]'))), ['page-count-mismatch', 'page-missing', 'page-count-mismatch']);
+  assert.deepEqual(pdfKinds(makePdf(swap('[6 0 R 7 0 R]', '[6 0 R 2 0 R]'))), ['page-tree-loop', 'page-count-mismatch', 'page-count-mismatch']);
+  assert.deepEqual(pdfKinds(makePdf(swap('/Pages 2 0 R', '/Outlines 2 0 R'))), ['no-page-tree']);
+  // no trailer (cut off before the xref): the catalog found by its /Type, as readers repair it
+  const cut = p.subarray(0, p.indexOf('xref\n'));
+  assert.match(reportView(cut.toString('latin1'), 'pdf'), /pages: 3\n/);
 });
 
 test('pdf: lossless on seeded random cuts, flips and copied runs', () => {

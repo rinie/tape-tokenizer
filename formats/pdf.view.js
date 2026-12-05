@@ -235,6 +235,108 @@ function objectStreams(u, src) {
   return all;
 }
 
+// ── the document: objects by number, the trailer, the page tree ──
+const isRef = (v) => v !== null && typeof v === 'object' && 'ref' in v;
+const MODELS = new WeakMap();
+// Objects by number, the way a reader looks them up: a direct object (the
+// last definition, as an incremental update's), else one in an object
+// stream. get(num) → { value, o (a direct object's record), at (the file
+// offset of the object or of its object stream), packed } or null.
+function model(u, src) {
+  if (MODELS.has(u)) return MODELS.get(u);
+  const pdf = u.pdf;
+  const direct = new Map();
+  for (const o of pdf.objects) direct.set(o.num, o);
+  const packed = new Map();
+  for (const s of objectStreams(u, src).values()) for (const e of s.entries) packed.set(e.num, [s, e]);
+  const cache = new Map();
+  const get = (num) => {
+    if (cache.has(num)) return cache.get(num);
+    let r = null;
+    const o = direct.get(num);
+    const m = o && objAt(src, o.at);
+    if (m) r = { value: cos(src, o.at + m[0].length)[0], o, at: o.at, num };
+    else if (packed.has(num)) { const [s, e] = packed.get(num); r = { value: cos(s.data, e.start)[0], at: s.at, num, packed: s.num }; }
+    cache.set(num, r);
+    return r;
+  };
+  const deref = (v) => (isRef(v) ? get(v.ref)?.value : v);
+  // the trailer: the last classic one, or the last xref stream's dict
+  const lastTrailer = [...pdf.trailers].reverse().find((t) => t.dict);
+  const trailer = lastTrailer ? cos(src, lastTrailer.dict[0])[0] : pdf.xrefStreams.length ? dictOf(src, pdf.xrefStreams[pdf.xrefStreams.length - 1]) : new Map();
+  const m = { get, deref, trailer, packed, direct };
+  MODELS.set(u, m);
+  return m;
+}
+
+// The page tree from /Root /Pages, the way a viewer walks it: the leaves in
+// order, each with what it inherits (MediaBox, CropBox, Resources, Rotate),
+// and findings where a reader trusting another field would differ — a
+// /Count that is not the number of pages, a /Parent that does not point
+// back, a kid that is missing or no page, a loop.
+const INHERITED = ['MediaBox', 'CropBox', 'Resources', 'Rotate'];
+function pageTree(u, src) {
+  const m = model(u, src);
+  if (m.pages) return m.pages;
+  const pages = [];
+  const findings = [];
+  const seen = new Set();
+  const find = (kind, char, at) => findings.push({ kind, char, offset: at ?? 0 });
+  // no trailer /Root (a cut-off file): the catalog by its /Type, as readers' repair finds it
+  let catalog = m.deref(m.trailer.get('Root'));
+  if (!(catalog instanceof Map)) for (const num of [...m.direct.keys(), ...m.packed.keys()]) { const v = m.get(num)?.value; if (v instanceof Map && nameOf(v.get('Type')) === 'Catalog') catalog = v; }
+  const rootRef = catalog instanceof Map ? catalog.get('Pages') : undefined;
+  const walk = (ref, inherited, parent, depth) => {
+    if (!isRef(ref)) { find('page-missing', `a kid that is not a reference (${JSON.stringify(ref) ?? 'nothing'})`, parent?.at); return 0; }
+    const node = m.get(ref.ref);
+    if (!node || !(node.value instanceof Map)) { find('page-missing', `${ref.ref} 0 R: ${node ? 'not a dict' : 'no such object'}`, parent?.at); return 0; }
+    if (seen.has(ref.ref) || depth > 64) { find('page-tree-loop', `${ref.ref} 0 R reached again`, node.at); return 0; }
+    seen.add(ref.ref);
+    const d = node.value;
+    const p = d.get('Parent');
+    if (parent && !(isRef(p) && p.ref === parent.num)) find('page-parent-mismatch', `${ref.ref} 0 obj: /Parent ${isRef(p) ? `${p.ref} 0 R` : 'missing'}, its parent is ${parent.num} 0 obj`, node.at);
+    const inh = { ...inherited };
+    for (const k of INHERITED) if (d.has(k)) inh[k] = d.get(k);
+    const type = nameOf(d.get('Type'));
+    const kids = m.deref(d.get('Kids'));
+    if (type === 'Pages' || (type !== 'Page' && Array.isArray(kids))) {
+      let n = 0;
+      for (const k of Array.isArray(kids) ? kids : []) n += walk(k, inh, node, depth + 1);
+      const count = m.deref(d.get('Count'));
+      if (count !== n) find('page-count-mismatch', `${ref.ref} 0 obj: /Count ${count ?? 'missing'}, ${n} page${n === 1 ? '' : 's'} below it`, node.at);
+      return n;
+    }
+    if (type !== 'Page') find('page-missing', `${ref.ref} 0 obj: /Type ${type ?? 'missing'} in the page tree`, node.at);
+    pages.push({ num: ref.ref, node, dict: d, ...inh });
+    return 1;
+  };
+  if (!u.pdf.objects.length) { /* not a PDF at all: no tree to report */ } else if (rootRef === undefined) find('no-page-tree', catalog instanceof Map ? 'the catalog has no /Pages' : 'no catalog (/Root)', 0);
+  else walk(rootRef, {}, null, 0);
+  m.pages = { pages, findings };
+  return m.pages;
+}
+
+// one page as a line: its object, size, contents, fonts, annotations
+function pageLine(m, pg, i) {
+  const box = m.deref(pg.CropBox ?? pg.MediaBox);
+  const nums = Array.isArray(box) ? box.map(m.deref) : [];
+  const size = nums.length === 4 && nums.every((x) => typeof x === 'number') ? `${+(nums[2] - nums[0]).toFixed(2)}×${+(nums[3] - nums[1]).toFixed(2)}` : 'no MediaBox';
+  const rot = m.deref(pg.Rotate);
+  const c = pg.dict.get('Contents');
+  const cs = Array.isArray(m.deref(c)) ? m.deref(c) : c === undefined ? [] : [c];
+  const res = m.deref(pg.Resources);
+  const fontDict = res instanceof Map ? m.deref(res.get('Font')) : null;
+  const fonts = fontDict instanceof Map ? [...fontDict].map(([k, v]) => { const f = m.deref(v); const base = f instanceof Map ? nameOf(f.get('BaseFont')) : null; return `${k}${base ? ` ${base.replace(/^[A-Z]{6}\+/, '')}` : ''}`; }) : [];
+  const annots = m.deref(pg.dict.get('Annots'));
+  const bits = [`${pg.num} 0 obj`, size];
+  if (typeof rot === 'number' && rot % 360) bits.push(`rotated ${rot}`);
+  const refs = cs.map((r) => (isRef(r) ? `${r.ref} 0 R` : '?'));
+  bits.push(!cs.length ? 'no contents' : cs.length > 3 ? `contents ${refs[0]} … (${cs.length} streams)` : `contents ${refs.join(' ')}`);
+  if (fonts.length) bits.push(`fonts ${short(fonts.join(', '), 80)}`);
+  if (Array.isArray(annots) && annots.length) bits.push(`annotations ${annots.length}`);
+  return `    page ${i + 1}: ${bits.join(', ')}`;
+}
+
 // ── --report ──
 // a compressed xref stream's entries (PDF 1.5): inflated, the PNG
 // predictor undone, rows of /W widths
@@ -315,28 +417,21 @@ function report(u, lang, src) {
     if (o.stream) streams++;
     typeOf(dictOf(src, o));
   }
-  const packedAt = new Map();
   for (const s of stms.values()) {
     for (const e of s.entries) {
       packed++;
-      packedAt.set(e.num, [s, e]);
       const v = cos(s.data, e.start)[0];
       if (v instanceof Map) typeOf(v);
     }
   }
-  // the trailer: the last classic one, or the last xref stream's dict
-  const lastTrailer = [...pdf.trailers].reverse().find((t) => t.dict);
-  const td = lastTrailer ? cos(src, lastTrailer.dict[0])[0] : pdf.xrefStreams.length ? dictOf(src, pdf.xrefStreams[pdf.xrefStreams.length - 1]) : new Map();
-  const ref = (v) => (v && typeof v === 'object' && 'ref' in v ? `${v.ref} 0 R` : null);
+  const doc = model(u, src);
+  const td = doc.trailer;
+  const ref = (v) => (isRef(v) ? `${v.ref} 0 R` : null);
   const trailerBits = ['Root', 'Info', 'Size'].map((k) => (td.has(k) ? `/${k} ${ref(td.get(k)) ?? td.get(k)}` : null)).filter(Boolean);
-  // the Info dict, when it is a plain object
+  // the Info dict, direct or in an object stream
   const info = [];
-  const infoRef = td.get('Info');
-  if (infoRef && typeof infoRef === 'object' && 'ref' in infoRef) {
-    const at = pdf.objOffsets.get(infoRef.ref);
-    const o = pdf.objects.find((x) => x.at === at);
-    const inStm = packedAt.get(infoRef.ref);
-    const d = o && o.dict ? dictOf(src, o) : inStm ? cos(inStm[0].data, inStm[1].start)[0] : null;
+  if (isRef(td.get('Info'))) {
+    const d = doc.deref(td.get('Info'));
     if (d instanceof Map) {
       for (const k of ['Title', 'Author', 'Subject', 'Creator', 'Producer', 'CreationDate', 'ModDate']) {
         const v = d.get(k);
@@ -347,6 +442,12 @@ function report(u, lang, src) {
       }
     }
   }
+  // the page tree (an encrypted file's dicts read all the same: only strings and streams are encrypted)
+  const tree = pageTree(u, src);
+  findings.push(...tree.findings);
+  const PAGES_SHOWN = 20;
+  const pageLines = tree.pages.slice(0, PAGES_SHOWN).map((pg, i) => pageLine(doc, pg, i));
+  if (tree.pages.length > PAGES_SHOWN) pageLines.push(`    … and ${tree.pages.length - PAGES_SHOWN} more`);
   const revisions = pdf.eofs.length;
   const updates = Math.max(0, revisions - 1 - (pdf.linearized ? 1 : 0));
   const list = (m) => [...m].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ');
@@ -359,6 +460,8 @@ function report(u, lang, src) {
       `  xref: ${pdf.xrefs.length} table${pdf.xrefs.length === 1 ? '' : 's'}, ${pdf.xrefStreams.length} stream${pdf.xrefStreams.length === 1 ? '' : 's'}; ${entries} entries, ${inUse} in use; offsets: ${ok} ok, ${bad} bad`,
       `  trailer: ${trailerBits.join(', ') || 'none'}; encrypted: ${td.has('Encrypt') ? 'yes' : 'no'}`,
       ...(info.length ? [`  info: ${info.join(', ')}`] : []),
+      `  pages: ${tree.pages.length}`,
+      ...pageLines,
     ],
   };
 }

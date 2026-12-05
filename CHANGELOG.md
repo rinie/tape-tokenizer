@@ -52,7 +52,30 @@ tar, where readers disagree (#123), PDF (#124), and zip's own
 disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
 After it, zstd in the same layer (#129), PDF object streams (#130), and
-tfind on binary formats (#131), cut as **v0.18.0**.
+tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
+page tree (#133).
+
+## PR #133 — pdf: the page tree · 2026-12-05
+
+- The pdf view gains a document model: objects by number the way a reader
+  looks them up (a direct object, the last definition winning, else one in
+  an object stream), the trailer, and references resolved through both.
+  With no trailer (a cut-off file) the catalog is found by its `/Type`, as
+  readers' repair finds it.
+- `--report` walks the page tree from `/Root /Pages` as a viewer does,
+  with `MediaBox`, `CropBox`, `Resources` and `Rotate` inherited, and lists
+  the pages in order (the first 20):
+  `page 2: 6 0 obj, 595×842, rotated 90, contents 4 0 R, fonts F1 Helvetica, annotations 1`.
+- Findings where a reader trusting another field would show other pages:
+  a `/Count` that is not the number of pages below it
+  (`page-count-mismatch`), a `/Parent` that does not point back
+  (`page-parent-mismatch`), a kid that is missing or not a page
+  (`page-missing`), a kid reached twice (`page-tree-loop`), a catalog with
+  no `/Pages` (`no-page-tree`).
+- The outline stays in file order: the tape's order is the outline's.
+- In the wild: the 45 local PDFs (1 to 132 pages) walk without a page-tree
+  finding; 2,000 randomly damaged copies never throw. Damaged object
+  streams now also report the pages they hid (`page-missing`).
 
 ## v0.18.0 · 2026-12-05
 

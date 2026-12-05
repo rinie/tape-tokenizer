@@ -858,8 +858,10 @@ they are the view's, as zip's CRCs are.
   decodes each — the filters in `codecs/pdf-filters.js`, beside the file
   codecs — and runs the same tokenizer on the decoded bytes, a tape of its
   own the outline renders from, never the file's.) Content streams as their own
-  token language (`BT /F1 12 Tf (Hello) Tj ET`), encrypted files' strings,
-  the outline following the page tree.
+  token language (`BT /F1 12 Tf (Hello) Tj ET`), encrypted files' strings.
+  (The page tree is built: `--report` walks it with inheritance and reports
+  where readers trusting `/Count` or `/Parent` would differ; the outline
+  stays in file order, the tape's order.)
 - **tar follow-ups**: the minefield's tree cases as a report section,
   sparse files expanded. (`.tar.gz`/`.tgz` is built — not as a mode but as
   a codec layer in `codecs/` that unwraps the file before any tokenizer

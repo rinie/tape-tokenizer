@@ -121,7 +121,11 @@ grammared into an AST.
   dict. Object streams (PDF 1.5, where most objects of a modern PDF live)
   are decoded: the outline shows their objects one level under them, and
   the report checks them against the xref — the index the xref gives
-  against the object the stream holds there.
+  against the object the stream holds there. The report walks the page
+  tree as a viewer does — one line per page with its size, rotation,
+  contents and fonts, inherited from the tree — and reports where a reader
+  trusting another field would differ: a `/Count` that is not the number of
+  pages, a `/Parent` that does not point back, a missing kid, a loop.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
