@@ -53,7 +53,19 @@ disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
 After it, zstd in the same layer (#129), PDF object streams (#130), and
 tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
-page tree (#133) and the text PDF pages show, searchable (#134).
+page tree (#133) and the text PDF pages show, searchable (#134), cut as
+**v0.19.0**.
+
+## v0.19.0 · 2026-12-05
+
+Two steps after v0.18.0 (#133–#134) that read a PDF the way a viewer
+does. **The page tree** is walked with inheritance: `--report` lists the
+pages with size, rotation, contents and fonts, and reports where a reader
+trusting `/Count` or `/Parent` would show other pages. **Content streams**
+are read as the token language they are, on tapes of their own: the text
+each page shows comes through its fonts (ToUnicode maps, simple
+encodings, glyph widths for word breaks) into the outline and the report,
+and tfind searches it, and the objects inside object streams, too.
 
 ## PR #134 — pdf: content streams, the text pages show, searchable · 2026-12-05
 
