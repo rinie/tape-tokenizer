@@ -50,7 +50,19 @@ the first binary format: zip (#117), the format ideas written down
 split into modules of their own (#121), cut as **v0.15.0**. After it,
 tar, where readers disagree (#123), PDF (#124), and zip's own
 disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
-codec layer kept apart from the tokenizers (#127).
+codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
+
+## v0.17.0 · 2026-12-05
+
+One step after v0.16.0 (#127): **compressed files**, kept out of the
+tokenizers. A `codecs/` layer unwraps gzip before any mode sees the bytes,
+so `.tar.gz` and `.tgz` read as tar, and any `x.<ext>.gz` reads in its inner
+format, while `unilexer.js` and `formats/` stay free of compression. The
+wrapper is read by hand, so it gets findings of its own the way tar, zip
+and PDF do: damage, and where gzip readers disagree (several members,
+trailing bytes, a stored name that leaves the directory). 1,850 real
+gzip files, 1,628 of them npm tarballs, decompress to the same bytes as
+zlib's gunzip.
 
 ## PR #127 — gzip: .tar.gz through a codec layer · 2026-12-05
 
