@@ -19,10 +19,10 @@
 // are elements, labelled by tag name (plus #id), so the zoom is the
 // innermost element around the match.
 
-import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, LANGS, langOfPath, tokenizeAs as tokenize, sourceEncoding } from './unilexer.js';
+import { KLASS, LANGS, tokenizeAs as tokenize } from './unilexer.js';
+import { readSource } from './codecs/index.js';
 
 import { VERSION } from './version.js';
 
@@ -172,10 +172,8 @@ function main() {
 
   let lang = values.lang;
   if (lang && !LANGS.includes(lang)) fail(`unknown --lang '${lang}' (expected ${LANGS.join(' | ')})`);
-  if (!lang) lang = langOfPath(filePath) ?? 'js';
-
   let src;
-  try { src = readFileSync(filePath, sourceEncoding(lang)); } catch { fail(`cannot read '${filePath}'`); }
+  try { ({ src, lang } = readSource(filePath, lang)); } catch { fail(`cannot read '${filePath}'`); }
 
   const u = tokenize(src, lang);
   const n = u.length;

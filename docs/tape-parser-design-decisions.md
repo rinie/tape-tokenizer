@@ -858,8 +858,12 @@ they are the view's, as zip's CRCs are.
   same tokenizer on the decompressed bytes), content streams as their own
   token language (`BT /F1 12 Tf (Hello) Tj ET`), encrypted files' strings,
   the outline following the page tree.
-- **tar follow-ups**: `.tar.gz`/`.tgz` (a gzip mode: header, deflate
-  data, CRC and size, the tar inside read by the view), the minefield's
-  tree cases as a report section, sparse files expanded.
+- **tar follow-ups**: the minefield's tree cases as a report section,
+  sparse files expanded. (`.tar.gz`/`.tgz` is built — not as a mode but as
+  a codec layer in `codecs/` that unwraps the file before any tokenizer
+  sees it, so the tape's offsets are the decompressed data's and the
+  tokenizers stay free of compression; the wrapper's own findings —
+  CRC, size, members, trailing bytes, the stored name — come with it.
+  Other codecs, such as zstd, `.xz` and `.bz2`, would slot in beside gzip.)
 - **tfind on binary data**: its zoomed view prints raw bytes; it should
   print the outline's labels instead.

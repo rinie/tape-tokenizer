@@ -49,7 +49,35 @@ the first binary format: zip (#117), the format ideas written down
 (#118), JPEG/TIFF with their EXIF (#119), PNG (#120), and the formats
 split into modules of their own (#121), cut as **v0.15.0**. After it,
 tar, where readers disagree (#123), PDF (#124), and zip's own
-disagreements (#125), cut as **v0.16.0**.
+disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
+codec layer kept apart from the tokenizers (#127).
+
+## PR #127 — gzip: .tar.gz through a codec layer · 2026-12-05
+
+- Compression stays out of the tokenizers: a new `codecs/` directory
+  (`gzip.js`, and `index.js` with `readSource`) unwraps a gzip file before
+  any mode sees it, and tdump, tfind and tfreq read through it. The format
+  is the inner file's (`.tar.gz`/`.tgz` → tar, `.svgz` → xml, `x.json.gz`
+  → json5; on stdin a tar is recognised by its `ustar` magic); offsets on
+  the tape are the decompressed data's.
+- The wrapper is read by hand (RFC 1952), not just inflated, so it has
+  findings of its own, by offset in the compressed file: damage
+  (`gzip-crc-mismatch`, `gzip-size-mismatch`, `gzip-data-cut-off`,
+  `gzip-trailer-cut-off`, `gzip-header-cut-off`, `gzip-bad-data`,
+  `gzip-bad-method`, `gzip-header-crc`, `gzip-reserved-flags`) and the
+  places gzip readers disagree: a second member, part of the data to
+  gunzip but dropped by some libraries (`gzip-multiple-members`), bytes
+  after the last member, a warning to gunzip, an error elsewhere
+  (`gzip-trailing-zeros`, `gzip-trailing-bytes`), and a stored name that
+  `gunzip -N` would write outside the directory (`gzip-unsafe-name`). A
+  damaged member keeps what could be inflated, so the tar inside still
+  gets its own cut-off findings.
+- `samples/sample.tar.gz` is `samples/sample.tar` gzipped.
+- In the wild: 1,850 gzip files on this machine, including 1,628 npm package
+  tarballs, decompress to the same bytes as zlib's gunzip, and every
+  tarball inside reads lossless. The only findings were on deliberate test
+  fixtures: concatenated and blocked (BGZF) gzip, a cut-off footer, an extra
+  field longer than its file, and a cut-off tarball.
 
 ## v0.16.0 · 2026-12-04
 
