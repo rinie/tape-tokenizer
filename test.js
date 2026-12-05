@@ -19,6 +19,7 @@ import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
 import { analyze } from './defuse.js';
 import { outlineView, reportView } from './tdump.js';
+import { parseCMap, fontDecoder, textObjects } from './formats/pdf.text.js';
 import { deflateRawSync, deflateSync } from 'node:zlib';
 import { runSpec, KNOWN } from './conformance/commonmark.js';
 
@@ -1587,9 +1588,11 @@ test('pdf: the page tree — pages in order, what they inherit, where readers wo
   assert.deepEqual(pdfKinds(p), []);
   const r = reportView(p.toString('latin1'), 'pdf').split('\n');
   const at = r.indexOf('  pages: 3');
-  assert.deepEqual(r.slice(at + 1, at + 4), [
+  assert.deepEqual(r.slice(at + 1, at + 6), [
     '    page 1: 3 0 obj, 612×792, contents 4 0 R, fonts F1 Helvetica',
+    '      text "Hello, PDF"',
     '    page 2: 6 0 obj, 595×842, rotated 90, contents 4 0 R 4 0 R, fonts F1 Helvetica, annotations 1',
+    '      text "Hello, PDF Hello, PDF"',
     '    page 3: 7 0 obj, 612×792, no contents, fonts F1 Helvetica',
   ]);
   const swap = (a, b) => tree.map(([n, body]) => [n, body.replace(a, b)]);
@@ -1601,6 +1604,56 @@ test('pdf: the page tree — pages in order, what they inherit, where readers wo
   // no trailer (cut off before the xref): the catalog found by its /Type, as readers repair it
   const cut = p.subarray(0, p.indexOf('xref\n'));
   assert.match(reportView(cut.toString('latin1'), 'pdf'), /pages: 3\n/);
+});
+
+test('pdf: content streams — the text a page shows, through its fonts', () => {
+  // a content stream on a tape of its own: operators are keywords, an inline image's data one TEXT
+  const body = 'BT /F1 12 Tf (Hi) Tj ET BI /W 2 /H 1 ID \x00\xff) EI Q';
+  const bu = new UniLexer().tokenizePdf(body, { body: true });
+  assert.equal(bu.reconstruct(), body);
+  assert.deepEqual(sig(bu).filter(([, l]) => /^(BT|Tf|Tj|ET|ID|EI|Q)$/.test(l)).map(([, l]) => l), ['BT', 'Tf', 'Tj', 'ET', 'ID', 'EI', 'Q']);
+  // a ToUnicode CMap: codespace, bfchar, both bfrange forms
+  const cm = parseCMap('begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar <0003> <0020> <0024> <0041> endbfchar 2 beginbfrange <0044> <0046> <0061> <0047> <0048> [<00E9> <0066006C>] endbfrange');
+  assert.deepEqual(cm.ranges, [{ n: 2, lo: 0, hi: 0xFFFF }]);
+  assert.deepEqual([3, 0x24, 0x44, 0x46, 0x47, 0x48].map((c) => cm.map.get(`2:${c}`)), [' ', 'A', 'a', 'c', 'é', 'fl']);
+  const name = (v) => (v && typeof v === 'object' && 'name' in v ? v.name : null);
+  const id = (v) => v;
+  const cmapText = 'begincodespacerange <0000> <FFFF> endcodespacerange 3 beginbfchar <0003> <0020> <0024> <0041> <0011> <0042> endbfchar';
+  const type0 = fontDecoder(new Map([['Subtype', { name: 'Type0' }], ['ToUnicode', { ref: 9 }]]), id, () => cmapText, name);
+  assert.deepEqual(type0.decode('\x00\x24\x00\x03\x00\x11\x00\x99'), { text: 'A B�', unknown: 1, advance: 4 });
+  // a simple font: WinAnsi, /Differences, a 2-byte ToUnicode written for 1-byte codes
+  const simple = fontDecoder(new Map([['Subtype', { name: 'TrueType' }], ['Encoding', new Map([['BaseEncoding', { name: 'WinAnsiEncoding' }], ['Differences', [65, { name: 'bullet' }, { name: 'uni00E9' }]]])], ['FirstChar', 65], ['Widths', [250, 500]]]), id, () => null, name);
+  assert.deepEqual(simple.decode('AB\x93x\x94'), { text: '•é“x”', unknown: 0, advance: 0.25 + 0.5 + 1.5 });
+  const twoByte = fontDecoder(new Map([['Subtype', { name: 'TrueType' }], ['ToUnicode', { ref: 1 }]]), id, () => 'begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0041> <03A9> endbfchar', name);
+  assert.equal(twoByte.decode('AB').text, 'ΩB');
+  // spacing: per-glyph Td on one line stays one word; a wide TJ gap and a new line are spaces
+  const fontOf = () => fontDecoder(new Map([['Subtype', { name: 'Type1' }], ['FirstChar', 32], ['Widths', Array(96).fill(500)]]), id, () => null, name);
+  const text = (s) => textObjects(new UniLexer().tokenizePdf(s, { body: true }), fontOf).map((x) => x.text);
+  assert.deepEqual(text('BT /F1 10 Tf 100 700 Td (W) Tj 5 0 Td (or) Tj 10 0 Td (d) Tj ET'), ['Word']);
+  assert.deepEqual(text('BT /F1 10 Tf [(Two)-600(words)] TJ 0 -14 Td (next line) Tj ET'), ['Two words next line']);
+  assert.deepEqual(text('BT /F1 10 Tf 1 0 0 1 72 700 Tm (A) Tj 1 0 0 1 200 700 Tm (B) Tj ET q ET'), ['A B']);
+
+  // a page with a Type0 font and its ToUnicode, in an object stream: outline, report, tfind
+  const cmap = 'begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar <0001> <0048> <0002> <0069> endbfchar';
+  const content = 'BT /F2 12 Tf 72 700 Td <00010002> Tj ET';
+  const objs = [[1, '<< /Type /Catalog /Pages 2 0 R >>'], [4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`], [6, `<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`]];
+  const packed = [[2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'], [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F2 7 0 R >> >> >>'],
+    [7, '<< /Type /Font /Subtype /Type0 /BaseFont /XYZ /Encoding /Identity-H /ToUnicode 6 0 R >>']];
+  const p = makePdf(objs, { xrefStream: true, packed, stm: 5 });
+  assert.deepEqual(pdfKinds(p), []);
+  const s = p.toString('latin1');
+  assert.ok(outlineView(s, 'pdf', 99).split('\n').includes('  content of page 1: text "Hi"'));
+  assert.match(reportView(s, 'pdf'), /page 1: 3 0 obj, 612×792, contents 4 0 R, fonts F2 XYZ\n {6}text "Hi"/);
+  const dir = mkdtempSync(join(tmpdir(), 'tt-'));
+  try {
+    const f = join(dir, 'hi.pdf');
+    writeFileSync(f, p);
+    const r = spawnSync(process.execPath, ['tfind.js', 'Hi', f], { encoding: 'utf8' }).stdout;
+    assert.match(r, /── content of page 1 \(4 0 obj\): "Hi" ──\nbreadcrumb \(innermost first\): text object \(BT … ET\) <- content 4 0 obj <- page 1\n/);
+    assert.match(r, /\ntext "Hi"\nBT \/F2 12 Tf 72 700 Td "\\u0000\\u0001\\u0000\\u0002" Tj ET\n/);
+    const x = spawnSync(process.execPath, ['tfind.js', 'XYZ', f], { encoding: 'utf8' }).stdout;
+    assert.match(x, /── object stream 5 0 obj: 7 0 obj ──\nbreadcrumb \(innermost first\): 7 0 obj <- object stream 5 0 obj\n/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('pdf: lossless on seeded random cuts, flips and copied runs', () => {

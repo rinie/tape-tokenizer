@@ -107,7 +107,9 @@ OPTIONS
                    << /Type /Page /Parent 2 0 R … >>, a stream as stream
                    <N bytes>), xref: N entries, the trailer with its dict,
                    startxref, %PDF-1.7 and each %%EOF; an object
-                   stream's objects one level deeper, decoded.
+                   stream's objects one level deeper, decoded; a page's
+                   content stream with the text it shows (content of
+                   page 1: text "…"), read through the page's fonts.
                    jpeg / tiff (read as bytes): image { … } from SOI to
                    EOI, each segment one line (SOF0 (baseline): 4000×3000,
                    3 components, 8-bit), APP1 "Exif" { tiff (big-endian)
@@ -178,7 +180,8 @@ OPTIONS
                    with their offsets checked, the trailer, encryption,
                    the Info dict (title, producer, dates), and the pages
                    in order (size, rotation, contents, fonts,
-                   annotations, inherited as viewers do); for jpeg /
+                   annotations, inherited as viewers do; each with the
+                   text it shows); for jpeg /
                    tiff: images and their sizes, segments, directories,
                    camera, Orientation, dates, GPS; for png: size, chunks,
                    CRCs, image data, text chunks, EXIF.

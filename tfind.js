@@ -17,7 +17,9 @@
 // Neither convention is guessed at semantically; both are read straight off
 // the tape's own key/value and sibling structure. In XML/HTML the containers
 // are elements, labelled by tag name (plus #id), so the zoom is the
-// innermost element around the match.
+// innermost element around the match. A binary format zooms to its outline
+// lines; a PDF is also searched inside, where its view decodes: the objects
+// in object streams and the text its pages show.
 
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -187,15 +189,24 @@ function main() {
 
   const matches = [];
   for (let t = 0; t < n; t++) if (cmp(u.lexemeOf(t)).includes(target)) matches.push(t);
+  // tapes of their own inside the file (a pdf's object streams, the text its
+  // pages show): their units, matched by text
+  const innerHits = [];
+  for (const inner of view?.inner ? view.inner(u, src) : []) for (const unit of inner.units) if (cmp(unit.text).includes(target)) innerHits.push({ inner, unit });
 
-  if (!matches.length) {
+  if (!matches.length && !innerHits.length) {
     process.stdout.write(`no matches for ${JSON.stringify(needle)}\n`);
     process.exit(1);
   }
 
   const out = [];
   out.push(...codecLines(codec));
-  out.push(`${matches.length} match(es) for ${JSON.stringify(needle)}`);
+  out.push(`${matches.length + innerHits.length} match(es) for ${JSON.stringify(needle)}`);
+  for (const { inner, unit } of innerHits) {
+    out.push('', `── ${inner.label}: ${unit.label} ──`);
+    out.push(`breadcrumb (innermost first): ${unit.crumb}`);
+    if (!values.context) out.push(`zoomed to ${unit.what}:`, '', ...unit.zoom);
+  }
   for (const m of matches) {
     // newlines escaped (an HTML text token keeps its trailing '\n', and a
     // raw newline would split the header line), as tdump shows them

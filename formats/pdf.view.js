@@ -7,7 +7,11 @@
 import { KLASS } from '../tape-defs.js';
 import { bytesLabel } from '../bytes.js';
 import { decodeStream } from '../codecs/pdf-filters.js';
-import { tokenizeAs } from '../unilexer.js';
+import { UniLexer } from '../unilexer.js';
+import { fontDecoder, textObjects } from './pdf.text.js';
+
+// a run of PDF tokens on a tape of its own (a content or object stream's data)
+const bodyTape = (data) => new UniLexer().tokenizePdf(data, { body: true });
 
 const isWs = (c) => c === 0 || c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
 const isDelim = (c) => '()<>[]{}/%'.includes(String.fromCharCode(c));
@@ -157,6 +161,9 @@ function line(ctx, t, s) {
       for (const e of stm.entries) text += `${indent}${e.num} 0 obj ${stm.u ? render(stm.u, e.from, e.to) : ''}`;
       for (const f of stm.errors) text += `${indent}(${f.kind}: ${f.char})`;
     }
+    // a page's content stream: the text it shows, one level deeper
+    const cs = s.d + 1 < s.maxDepth && contentStreams(u, u.src).byAt.get(u.offsetOf(t));
+    if (cs) text += `\n${'  '.repeat(s.d + 1)}${csLabel(cs)}`;
     return { text, next: s.link + 1 };
   }
   if (s.klass === KLASS.TAG && u.tagOf(t) === 0x7B && s.isOpener && lex === 'xref') {
@@ -214,7 +221,7 @@ function objectStream(src, o, d) {
     e.end = next && next.start > e.start ? next.start : stm.data.length;
     if (e.start >= stm.data.length || (next && next.start <= e.start)) { if (!bad++) err('objstm-offset-mismatch', `object ${e.num} at ${e.start - first}`); }
   });
-  stm.u = tokenizeAs(stm.data, 'pdf');
+  stm.u = bodyTape(stm.data);
   // a token index by offset into the data, for each entry's span
   const at = (off) => { let lo = 0, hi = stm.u.length; while (lo < hi) { const m = (lo + hi) >> 1; if (stm.u.offsetOf(m) < off) lo = m + 1; else hi = m; } return lo; };
   for (const e of stm.entries) { e.from = at(e.start); e.to = at(e.end); }
@@ -314,6 +321,80 @@ function pageTree(u, src) {
   else walk(rootRef, {}, null, 0);
   m.pages = { pages, findings };
   return m.pages;
+}
+
+// ── content streams: what the pages show ──
+// Each page's content streams decoded and tokenized on tapes of their own,
+// the text objects read with the page's fonts. Returns { list, byAt, byPage }:
+// a content stream { num, at, page, u, texts, error }, by the offset of its
+// object in the file, and each page's texts in order.
+function contentStreams(u, src) {
+  const m = model(u, src);
+  if (m.contents) return m.contents;
+  const list = [];
+  const byAt = new Map();
+  const byPage = [];
+  const streamText = (ref) => { const r = isRef(ref) ? m.get(ref.ref) : null; return r?.o?.stream ? streamData(src, r.o).toString('latin1') : null; };
+  pageTree(u, src).pages.forEach((pg, i) => {
+    const res = m.deref(pg.Resources);
+    const fontDict = res instanceof Map ? m.deref(res.get('Font')) : null;
+    const fonts = new Map();
+    const fontOf = (name) => {
+      if (!fonts.has(name)) {
+        const f = fontDict instanceof Map ? m.deref(fontDict.get(name)) : null;
+        fonts.set(name, f instanceof Map ? fontDecoder(f, m.deref, streamText, nameOf) : null);
+      }
+      return fonts.get(name);
+    };
+    const c = pg.dict.get('Contents');
+    const refs = Array.isArray(m.deref(c)) ? m.deref(c) : c === undefined ? [] : [c];
+    const state = {};
+    const texts = [];
+    for (const ref of refs) {
+      const r = isRef(ref) ? m.get(ref.ref) : null;
+      if (!r?.o?.stream) continue;
+      let cs = byAt.get(r.o.at);
+      if (!cs) {
+        cs = { num: ref.ref, at: r.o.at, page: i + 1, texts: [] };
+        try { cs.u = bodyTape(streamData(src, r.o).toString('latin1')); cs.texts = textObjects(cs.u, fontOf, state); } catch (e) { cs.error = e.message; }
+        byAt.set(r.o.at, cs);
+        list.push(cs);
+      }
+      texts.push(...cs.texts);
+    }
+    byPage.push(texts);
+  });
+  m.contents = { list, byAt, byPage };
+  return m.contents;
+}
+// the text a page shows, as one line: text "…", codes without meaning counted
+function textLabel(texts, max = 100) {
+  const all = texts.map((x) => x.text).join(' ');
+  const unknown = texts.reduce((n, x) => n + x.unknown, 0);
+  return `text ${JSON.stringify(short(all, max))}${unknown ? ` (${unknown} code${unknown === 1 ? '' : 's'} without a meaning)` : ''}`;
+}
+const csLabel = (cs) => (cs.error ? `content of page ${cs.page}: unreadable (${cs.error})` : `content of page ${cs.page}: ${cs.texts.length ? textLabel(cs.texts) : 'no text'}`);
+
+// For tfind: the tapes of their own inside the file, each with units to
+// match by text — an object stream's objects (their source), the text
+// objects the pages show (their decoded text) — and how to show a match.
+function inner(u, src) {
+  const out = [];
+  for (const s of objectStreams(u, src).values()) {
+    if (!s.u) continue;
+    out.push({
+      label: `object stream ${s.num} 0 obj`,
+      units: s.entries.map((e) => ({ text: s.data.slice(e.start, e.end), label: `${e.num} 0 obj`, crumb: `${e.num} 0 obj <- object stream ${s.num} 0 obj`, what: `the object (decoded from object stream ${s.num})`, zoom: [`${e.num} 0 obj ${render(s.u, e.from, e.to)}`] })),
+    });
+  }
+  for (const cs of contentStreams(u, src).list) {
+    if (!cs.u) continue;
+    out.push({
+      label: `content of page ${cs.page} (${cs.num} 0 obj)`,
+      units: cs.texts.map((x) => ({ text: x.text, label: JSON.stringify(short(x.text, 60)), crumb: `text object (BT … ET) <- content ${cs.num} 0 obj <- page ${cs.page}`, what: 'the text object (decoded)', zoom: [`text ${JSON.stringify(short(x.text, 200))}`, render(cs.u, x.from, x.to + 1, 200)] })),
+    });
+  }
+  return out;
 }
 
 // one page as a line: its object, size, contents, fonts, annotations
@@ -446,7 +527,8 @@ function report(u, lang, src) {
   const tree = pageTree(u, src);
   findings.push(...tree.findings);
   const PAGES_SHOWN = 20;
-  const pageLines = tree.pages.slice(0, PAGES_SHOWN).map((pg, i) => pageLine(doc, pg, i));
+  const texts = contentStreams(u, src).byPage;
+  const pageLines = tree.pages.slice(0, PAGES_SHOWN).flatMap((pg, i) => [pageLine(doc, pg, i), ...(texts[i]?.length ? [`      ${textLabel(texts[i], 80)}`] : [])]);
   if (tree.pages.length > PAGES_SHOWN) pageLines.push(`    … and ${tree.pages.length - PAGES_SHOWN} more`);
   const revisions = pdf.eofs.length;
   const updates = Math.max(0, revisions - 1 - (pdf.linearized ? 1 : 0));
@@ -466,5 +548,5 @@ function report(u, lang, src) {
   };
 }
 
-const view = { binary: true, init, line, report };
+const view = { binary: true, init, line, report, inner };
 export { view };

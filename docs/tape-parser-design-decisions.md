@@ -857,8 +857,15 @@ they are the view's, as zip's CRCs are.
 - **PDF follow-ups**: (objects inside object streams are built: the view
   decodes each — the filters in `codecs/pdf-filters.js`, beside the file
   codecs — and runs the same tokenizer on the decoded bytes, a tape of its
-  own the outline renders from, never the file's.) Content streams as their own
-  token language (`BT /F1 12 Tf (Hello) Tj ET`), encrypted files' strings.
+  own the outline renders from, never the file's.) (Content streams are
+  built the same way: the tokenizer's body mode reads them as the token
+  language they are, an inline image's data one TEXT, and
+  `formats/pdf.text.js` reads the text through the page's fonts —
+  ToUnicode CMaps, WinAnsi and /Differences, glyph widths to follow the pen
+  for word breaks.) Still open: text in form XObjects (`Do`), fonts whose
+  only map from code to text is inside the embedded font program (a
+  Type 1C subset with no ToUnicode shows U+FFFD, counted), encrypted
+  files' strings and streams.
   (The page tree is built: `--report` walks it with inheritance and reports
   where readers trusting `/Count` or `/Parent` would differ; the outline
   stays in file order, the tape's order.)
@@ -873,6 +880,6 @@ they are the view's, as zip's CRCs are.
   Node has no decoder for either, so they would need a dependency.)
 - **tfind on binary data** (built): the zoom prints the outline's lines
   for the unit, from the format's own view, at the nearest unit that view
-  draws (a pdf `obj`, not the dict inside it). Still open: tfind searches
-  the file's tape only, so objects inside a PDF object stream, which live
-  on a tape of their own, are not found.
+  draws (a pdf `obj`, not the dict inside it). A view can offer tapes of
+  its own to search (`inner`): a PDF's object streams and the text its
+  pages show are searched too.

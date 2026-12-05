@@ -56,7 +56,7 @@ const KEY_INT = (key) => new RegExp(`/${key}(?![^\\0\\t\\n\\f\\r ()<>\\[\\]{}/%]
 const TYPE_XREF = new RegExp(`/Type${W}*/XRef(?![^\\0\\t\\n\\f\\r ()<>\\[\\]{}/%])`);
 const CAP = 20;                                                 // per kind, then a count
 
-export function tokenizePdf(src) {
+export function tokenizePdf(src, { body = false } = {}) {
   const tp = this._tape();
   const { emit, link } = tp;
   const len = src.length;
@@ -280,6 +280,33 @@ export function tokenizePdf(src) {
     xrefs.push(sec);
     return q;
   };
+
+  // body mode: the bytes are a run of tokens, not a file — a content
+  // stream's operands and operators (`BT /F1 12 Tf (Hello) Tj ET`), or an
+  // object stream's data. An inline image's data (`ID` … `EI`) is one TEXT.
+  if (body) {
+    let q = 0;
+    while (q < len) {
+      if (kwAt(q, 'ID') && !isRegular(c(q - 1))) {
+        emit(0x6B, KLASS.KEYWORD, 'ID', q, depth);
+        const ds = Math.min(q + 3, len);                       // ID and one whitespace byte
+        if (ds > q + 2) this._emitWs((tg, lx, of, dp) => emit(tg, KLASS.WS, lx, of, dp), src, q + 2, ds, depth);
+        const ei = /[\0\t\n\f\r ]EI(?![^\0\t\n\f\r ()<>[\]{}/%])/g;
+        ei.lastIndex = ds;
+        const e = ei.exec(src);
+        const de = e ? e.index : len;
+        if (de > ds) emit(0x54, KLASS.TEXT, src.slice(ds, de), ds, depth);
+        q = de;
+        continue;
+      }
+      q = token(q);
+    }
+    const res = tp.finish(this, src, TAG_CLASS_PDF, true);
+    const balance = res.repairMap;
+    res.repairMap = () => [...balance(), ...found].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
+    res.pdf = { version: null, objects, xrefs, trailers, startxrefs, eofs, objOffsets: new Map(), xrefStreams: [], linearized: false };
+    return res;
+  }
 
   // the header: bytes before %PDF- are tolerated by readers up to 1024
   let p = 0;
