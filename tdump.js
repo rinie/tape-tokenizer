@@ -453,7 +453,10 @@ function reportView(src, lang) {
   return out.join('\n');
 }
 
-function outlineView(src, lang, maxDepth, { clike = false } = {}) {
+// The outline: one line per element down to maxDepth. With range [from,
+// to], only the lines of tokens from..to, dedented to the depth of from
+// (tfind's zoom into a binary format), and no header line.
+function outlineView(src, lang, maxDepth, { clike = false, range = null } = {}) {
   const u = tokenize(src, lang);
   const n = u.length;
   const view = VIEWS[lang];
@@ -464,8 +467,10 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
   const label = markup && clike ? (t, unmatched = false) => clikeLabel(u, t, unmatched, lang === 'html', lang === 'xml' || lang === 'html', lang === 'qmd') : (t) => outlineLabel(u, t);
   const lines = [];
   const ctx = view ? { u, lang, ...(view.init ? view.init(u, lang) : {}) } : null;
-  let t = 0;
-  while (t < n) {
+  let t = range ? range[0] : 0;
+  const cut = range ? '  '.repeat(u.depthOf(range[0])) : '';
+  const push = (line) => { if (!range || (t >= range[0] && t <= range[1])) lines.push(line.split('\n').map((l) => (l.startsWith(cut) ? l.slice(cut.length) : l)).join('\n')); };
+  while (t < n && (!range || t <= range[1])) {
     const klass = u.classOf(t);
     if (klass === KLASS.WS || klass === KLASS.COMMENT || klass === KLASS.PUNCT) { t++; continue; }
     const d = u.depthOf(t);
@@ -477,7 +482,7 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
     if (view?.line) {
       const r = view.line(ctx, t, { klass, d, link, isOpener, maxDepth, clike });
       if (r) {
-        if (r.text !== undefined) lines.push(indent + r.text);
+        if (r.text !== undefined) push(indent + r.text);
         t = r.next;
         continue;
       }
@@ -485,7 +490,7 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
     // <b y="2"/>: an element closed by the '/>' after its attributes is one
     // self-contained line, the same '/' as an attribute-less <c/>
     if (markup && isOpener && u.classOf(link) === KLASS.PUNCT) {
-      lines.push(clike ? `${indent}${u.lexemeOf(t)};` : `${indent}/ ${u.lexemeOf(t)}`);
+      push(clike ? `${indent}${u.lexemeOf(t)};` : `${indent}/ ${u.lexemeOf(t)}`);
       t = link + 1;
       continue;
     }
@@ -494,16 +499,17 @@ function outlineView(src, lang, maxDepth, { clike = false } = {}) {
       const inner = link - (attrs && klass === KLASS.TAG ? skipAttributes(u, n, t) : t + 1);
       const openLabel = label(t);
       const closeLabel = label(link);
-      lines.push(inner <= 0 ? `${indent}${openLabel}${closeLabel}` : `${indent}${openLabel} … ${inner} … ${closeLabel}`);
+      push(inner <= 0 ? `${indent}${openLabel}${closeLabel}` : `${indent}${openLabel} … ${inner} … ${closeLabel}`);
       t = link + 1;
       continue;
     }
     const unmatched = link === -1 && (klass === KLASS.BRACKET || klass === KLASS.TAG);
-    lines.push(indent + label(t, unmatched) + (unmatched ? ' …?' : ''));
+    push(indent + label(t, unmatched) + (unmatched ? ' …?' : ''));
     // a start tag (open '{' or void '/'): its attributes are not structure
     const tag = u.tagOf(t);
     t = attrs && klass === KLASS.TAG && (tag === 0x7B || tag === 0x2F) ? skipAttributes(u, n, t) : t + 1;
   }
+  if (range) return lines.join('\n');
   return `outline (folded at depth ${maxDepth}; raise to peel a layer):\n${lines.join('\n')}`;
 }
 
@@ -597,4 +603,4 @@ function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
 
-export { dumpTokens, detectIndentUnit, briefWs, outlineView, reportView };
+export { dumpTokens, detectIndentUnit, briefWs, outlineView, reportView, VIEWS };

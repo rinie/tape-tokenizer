@@ -51,7 +51,25 @@ split into modules of their own (#121), cut as **v0.15.0**. After it,
 tar, where readers disagree (#123), PDF (#124), and zip's own
 disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
-After it, zstd in the same layer (#129) and PDF object streams (#130).
+After it, zstd in the same layer (#129), PDF object streams (#130), and
+tfind on binary formats (#131).
+
+## PR #131 — tfind: binary formats zoom to their outline lines · 2026-12-05
+
+- On a tar, zip, PDF or image, tfind's zoom printed the unit's raw bytes
+  (a tar header's 512 bytes of padded fields). It now prints the unit's
+  lines from tdump's outline, through the format's own view, dedented:
+  `file "data/totals.csv": 55 bytes, 0644, 2026-12-01 08:00`, and for a
+  nested unit (a JPEG's `APP1 "Exif" { tiff { … } }`) its nesting too.
+- The zoom goes to the nearest unit the view draws a line for: a PDF
+  match inside a dict or stream zooms to its `obj`; `--up` still zooms out
+  from there.
+- The match's header line shows binary data as tdump does (a string when
+  it reads as text, else `<N bytes>`); a compressed file gets its
+  `gzip:` / `zstd:` line first; `--lang` lists every language.
+- `tdump.outlineView` takes a token range for this; `VIEWS` is exported.
+- Not yet: objects inside a PDF object stream live on a tape of their
+  own, so tfind does not find them.
 
 ## PR #130 — pdf: object streams decoded and checked · 2026-12-05
 

@@ -869,5 +869,8 @@ they are the view's, as zip's CRCs are.
   zstd followed the same way: its frames walked by hand, node:zlib
   decompressing each. `.xz` and `.bz2` would slot in beside them, but
   Node has no decoder for either, so they would need a dependency.)
-- **tfind on binary data**: its zoomed view prints raw bytes; it should
-  print the outline's labels instead.
+- **tfind on binary data** (built): the zoom prints the outline's lines
+  for the unit, from the format's own view, at the nearest unit that view
+  draws (a pdf `obj`, not the dict inside it). Still open: tfind searches
+  the file's tape only, so objects inside a PDF object stream, which live
+  on a tape of their own, are not found.

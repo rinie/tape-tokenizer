@@ -21,8 +21,10 @@
 
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, LANGS, tokenizeAs as tokenize } from './unilexer.js';
-import { readSource } from './codecs/index.js';
+import { KLASS, LANGS, tokenizeAs as tokenize, sourceEncoding } from './unilexer.js';
+import { readSource, codecLines } from './codecs/index.js';
+import { outlineView, VIEWS } from './tdump.js';
+import { bytesLabel } from './bytes.js';
 
 import { VERSION } from './version.js';
 
@@ -33,8 +35,7 @@ USAGE
 
 OPTIONS
   -i, --ignore-case   Case-insensitive substring match.
-  -l, --lang <l>      Force language: js | xml | html | rust | sql | py | yaml |
-                      json5 | qmd.
+  -l, --lang <l>      Force language: ${LANGS.join(' | ')}.
                       Default: detect from the file extension (see tdump.js --help).
   -c, --context       Breadcrumb-only view: print each match's breadcrumb
                       and skip the zoomed text.
@@ -173,9 +174,13 @@ function main() {
   let lang = values.lang;
   if (lang && !LANGS.includes(lang)) fail(`unknown --lang '${lang}' (expected ${LANGS.join(' | ')})`);
   let src;
-  try { ({ src, lang } = readSource(filePath, lang)); } catch { fail(`cannot read '${filePath}'`); }
+  let codec;
+  try { ({ src, lang, codec } = readSource(filePath, lang)); } catch { fail(`cannot read '${filePath}'`); }
 
   const u = tokenize(src, lang);
+  const binary = sourceEncoding(lang) === 'latin1';
+  const view = VIEWS[lang];
+  const viewCtx = view?.line ? { u, lang, view, ...(view.init ? view.init(u, lang) : {}) } : null;
   const n = u.length;
   const cmp = values['ignore-case'] ? (s) => s.toLowerCase() : (s) => s;
   const target = cmp(needle);
@@ -189,11 +194,13 @@ function main() {
   }
 
   const out = [];
+  out.push(...codecLines(codec));
   out.push(`${matches.length} match(es) for ${JSON.stringify(needle)}`);
   for (const m of matches) {
     // newlines escaped (an HTML text token keeps its trailing '\n', and a
     // raw newline would split the header line), as tdump shows them
-    const lex = u.lexemeOf(m).replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+    // (binary data: as a string when it reads as text, else its length)
+    const lex = binary ? bytesLabel(u.lexemeOf(m)) : u.lexemeOf(m).replace(/\r/g, '\\r').replace(/\n/g, '\\n');
     const shownLex = lex.length > 80 ? lex.slice(0, 80) + '…' : lex;  // a matched
     // token can be an entire raw request body (Postman stores it as ONE
     // string) — truncate the header line, the zoomed text below is unaffected
@@ -203,7 +210,13 @@ function main() {
 
     if (values.context) continue;
 
-    const labelled = chain.filter((c) => c.label !== null);
+    let labelled = chain.filter((c) => c.label !== null);
+    // a binary format: the units its view draws a line for (a pdf obj, a
+    // tar member, a zip entry), not the dict or stream inside one
+    if (binary && viewCtx) {
+      const drawn = labelled.filter((c) => viewCtx.view.line(viewCtx, c.open, { klass: u.classOf(c.open), d: u.depthOf(c.open), link: u.linkOf(c.open), isOpener: true, maxDepth: 99, clike: true })?.text !== undefined);
+      if (drawn.length) labelled = drawn;
+    }
     const unit = labelled[up];
     if (!unit) {
       out.push(labelled.length
@@ -224,7 +237,8 @@ function main() {
       const gt = src.indexOf('>', closeOff);
       if (gt !== -1) endOff = gt + 1;
     }
-    out.push(src.slice(startOff, endOff));
+    // a binary format: its outline lines for the unit, not raw bytes
+    out.push(binary ? outlineView(src, lang, 99, { clike: true, range: [unit.open, unit.close] }) : src.slice(startOff, endOff));
   }
   process.stdout.write(out.join('\n') + '\n');
 }
