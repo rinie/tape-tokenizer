@@ -1278,6 +1278,51 @@ test('tar: findings — damage, and where tar readers disagree', () => {
   assert.deepEqual(tarKinds(Buffer.from('not a tar')), ['unclosed-tag', 'header-cut-off', 'no-end-marker']);
 });
 
+test('tar: the extracted tree — where two extractors would write different trees', () => {
+  const tar = (...ms) => Buffer.concat([...ms.map(([o, d]) => tarMember(o, d)), TAR_END]);
+  const file = (name, data = 'x', mode) => [{ name, ...(mode ? { mode } : {}) }, data];
+  const dir = (name) => [{ name, type: '5', mode: 0o755 }];
+  const sym = (name, linkname) => [{ name, type: '2', linkname }];
+  const hard = (name, linkname, mode) => [{ name, type: '1', linkname, ...(mode ? { mode } : {}) }];
+  // ordinary: a directory after its contents, listed twice, a file written twice, a hardlink spelled ./a
+  assert.deepEqual(tarKinds(tar(file('d/a'), dir('d/'), dir('d/'), file('b'), file('b', 'y'), hard('c', './b'))), []);
+  // a path reused as another kind
+  assert.deepEqual(tarKinds(tar(sym('l', 'x'), file('l'))), ['duplicate-path']);
+  assert.deepEqual(tarKinds(tar(file('d/a'), file('d'))), ['duplicate-path']);
+  assert.deepEqual(tarKinds(tar(file('f'), dir('f/'))), ['duplicate-path']);
+  // under a symlink or a file
+  assert.deepEqual(tarKinds(tar(sym('l', 'elsewhere'), file('l/a'))), ['through-symlink']);
+  assert.deepEqual(tarKinds(tar(file('f'), file('f/a'))), ['under-file']);
+  // hardlinks
+  assert.deepEqual(tarKinds(tar(hard('h', 'nowhere'))), ['hardlink-missing-target']);
+  assert.deepEqual(tarKinds(tar(hard('h', 'a'), file('a'))), ['hardlink-to-later-member']);
+  assert.deepEqual(tarKinds(tar(hard('h', 'h'))), ['hardlink-to-itself']);
+  assert.deepEqual(tarKinds(tar(sym('s', 'x'), hard('h', 's'))), ['hardlink-to-symlink']);
+  assert.deepEqual(tarKinds(tar(dir('d/'), hard('h', 'd'))), ['hardlink-to-dir']);
+  assert.deepEqual(tarKinds(tar(hard('h', '/etc/passwd'))), ['hardlink-absolute']);
+  assert.deepEqual(tarKinds(tar(file('a'), hard('h', 'a/'))), ['hardlink-target-trailing-slash']);
+  assert.deepEqual(tarKinds(tar(file('a'), hard('h', 'a', 0o755))), ['hardlink-mode-differs']);
+  assert.deepEqual(tarKinds(tar(file('a'), hard('h', 'a'), file('a', 'new'))), ['hardlink-target-overwritten']);
+  // kinds: a fifo, a name that is a dot, an empty name with a prefix, pax mode and ACL records, a base-256 mode
+  assert.deepEqual(tarKinds(tar([{ name: 'p', type: '6' }])), ['special-file']);
+  assert.deepEqual(tarKinds(tar(file('a/.'))), ['dot-name']);
+  assert.deepEqual(tarKinds(tar(sym('.', 'x'))), ['dot-name']);
+  const pre = tarHeader({ name: '' });
+  pre.write('dir', 345, 'latin1');
+  assert.deepEqual(tarKinds(Buffer.concat([tarSum(pre), TAR_END])), ['prefix-without-name']);
+  const preDir = tarHeader({ name: '', type: '5' });
+  preDir.write('dir', 345, 'latin1');
+  assert.deepEqual(tarKinds(Buffer.concat([tarSum(preDir), TAR_END])), []);
+  assert.deepEqual(tarKinds(Buffer.concat([paxMember([['mode', '0755']]), tarMember({ name: 'a' }, 'x'), TAR_END])), ['pax-mode']);
+  assert.deepEqual(tarKinds(Buffer.concat([paxMember([['SCHILY.acl.access', 'user::rwx']]), tarMember({ name: 'a' }, 'x'), TAR_END])), ['pax-acl']);
+  const b256 = tarHeader({ name: 'a' });
+  b256.fill(0, 100, 108);
+  b256[100] = 0x80;
+  b256[107] = 0o644 & 0xFF;
+  b256[106] = 0o644 >> 8;
+  assert.deepEqual(tarKinds(Buffer.concat([tarSum(b256), TAR_END])), ['mode-base256']);
+});
+
 test('tar: lossless on seeded random cuts, flips and copied blocks', () => {
   const t = Buffer.concat([paxMember([['comment', 'c']], 'g'), tarMember({ name: 'a.txt' }, 'alpha\n'),
     paxMember([['path', 'long/'.repeat(30)], ['size', '700']]), tarHeader({ name: 'b', size: 0 }), Buffer.alloc(1024, 0x62),

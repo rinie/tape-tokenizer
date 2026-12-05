@@ -145,7 +145,12 @@ OPTIONS
                    empty, a size on a type with no data, a lone zero
                    block, no end, bytes after it, padding not zero, names
                    not UTF-8 or leaving the directory, sparse files,
-                   a header or data cut off;
+                   a header or data cut off; and the tree an extractor
+                   writes: a path reused as another kind, a member under
+                   a symlink or a file, a hardlink whose target is
+                   missing, later, itself, a symlink, a directory,
+                   absolute or written again, fifos and devices, names
+                   that are a dot, pax mode or ACL records;
                    pdf, by byte offset: an xref offset that misses its
                    object (or all shifted alike), an object no xref
                    lists, a startxref or /Prev that misses, xref entries

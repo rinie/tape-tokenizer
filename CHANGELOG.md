@@ -54,7 +54,33 @@ codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
 After it, zstd in the same layer (#129), PDF object streams (#130), and
 tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
-**v0.19.0**.
+**v0.19.0**. After it, tar's extracted tree (#136).
+
+## PR #136 — tar: the extracted tree · 2026-12-05
+
+- The last open part of tar-minefield: the 45 cases about kinds (K) and
+  the order and state of the extracted tree (S). 30 of them, all to
+  reject, had no finding; now every one does, and no case to accept gets
+  one (all 188 cases, still lossless).
+- A dry-run extraction (`treeFindings` in `formats/tar.js`) creates the
+  members in order, with implied directories, and reports where two
+  extractors would write different trees: a path reused as another kind
+  (`duplicate-path`: a symlink then a file — replace the link, or write
+  through it?), a member under a symlink (`through-symlink`) or a file
+  (`under-file`), and hardlinks to a missing, later, symlink or directory
+  target, to themselves, absolute, with a trailing slash, with another
+  mode, or whose target is written again after the link
+  (`hardlink-…`). A directory after its contents or listed twice, a file
+  written twice, and a hardlink spelled `./a` stay ordinary.
+- Per header: fifos and devices (`special-file`: created, written as empty
+  files, or skipped), names that are `.` or end in `/.` on non-directories
+  (`dot-name`), an empty name with a prefix (`prefix-without-name`), pax
+  `mode` and ACL records (`pax-mode`, `pax-acl`), a base-256 mode
+  (`mode-base256`).
+- In the wild: 1,832 tar archives (npm tarballs, GNU tar, bsdtar, git and
+  Python archives, compressed or not) give no tree finding but three, each
+  in another tar library's deliberately bad test fixture (`invalid.tar`,
+  `bad-link.tar`). A 20,000-case fuzz never throws.
 
 ## v0.19.0 · 2026-12-05
 

@@ -94,7 +94,12 @@ grammared into an AST.
   member really gets. Findings are damage (checksums, cut-off data, no end)
   and the places tar readers disagree — ustar, GNU and pax mixed, a pax size
   that reframes the data, a lone zero block, names that leave the
-  directory. Checked against every case of tar-minefield.
+  directory. The members are also extracted in a dry run, in order, to
+  find where two extractors would write different trees: a symlink then a
+  file of the same name (replace the link, or write through it?), a member
+  under a symlink or a file, a hardlink to something missing, later, a
+  symlink, a directory, or written again after the link. Checked against
+  every case of tar-minefield, the tree cases included.
 - **Compressed files (`.tar.gz`, `.tgz`, any `.gz`).** Unwrapped before
   tokenizing by `codecs/`, outside the tokenizers: the inner file's own mode
   reads the decompressed bytes (`x.tar.gz` → tar, `x.svgz` → xml; on stdin,

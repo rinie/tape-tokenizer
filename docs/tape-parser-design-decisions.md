@@ -869,8 +869,10 @@ they are the view's, as zip's CRCs are.
   (The page tree is built: `--report` walks it with inheritance and reports
   where readers trusting `/Count` or `/Parent` would differ; the outline
   stays in file order, the tape's order.)
-- **tar follow-ups**: the minefield's tree cases as a report section,
-  sparse files expanded. (`.tar.gz`/`.tgz` is built — not as a mode but as
+- **tar follow-ups**: sparse files expanded. (The minefield's tree and
+  kind cases are built: the members go through a dry-run extraction in
+  order, and every case it rejects gets a finding, none it accepts.)
+  (`.tar.gz`/`.tgz` is built — not as a mode but as
   a codec layer in `codecs/` that unwraps the file before any tokenizer
   sees it, so the tape's offsets are the decompressed data's and the
   tokenizers stay free of compression; the wrapper's own findings —
