@@ -29,10 +29,10 @@
 //   …' '(n)      an OFF-UNIT indent (not a whole number of units) is shown
 //                explicitly — that deviation is worth seeing.
 
-import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, KLASS_NAME, LANGS, langOfPath, tokenizeAs as tokenize, sourceEncoding } from './unilexer.js';
+import { KLASS, KLASS_NAME, LANGS, tokenizeAs as tokenize } from './unilexer.js';
+import { readSource, codecLines } from './codecs/index.js';
 import { view as icsView } from './formats/ics.view.js';
 import { view as emlView } from './formats/eml.view.js';
 import { view as zipView } from './formats/zip.view.js';
@@ -184,7 +184,12 @@ OPTIONS
                    .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
                    zip, .tar -> tar, .pdf -> pdf, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
                    raw files (.dng/.nef/.cr2/.arw/.rw2/.orf/.pef) -> tiff,
-                   .png/.apng -> png, else js).
+                   .png/.apng -> png, else js). A gzip file (.gz, .tgz,
+                   .svgz, or any input starting 1f 8b) is unwrapped first
+                   and read as its inner file (x.tar.gz -> tar); a gzip:
+                   line comes first, with the wrapper's findings (CRC,
+                   size, cut off, several members, trailing bytes, an
+                   unsafe stored name) by offset in the compressed file.
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
@@ -564,7 +569,6 @@ function main() {
   const mode = values.full ? 'full' : values.signal ? 'signal' : 'brief';
   let lang = values.lang;
   if (lang && !LANGS.includes(lang)) fail(`unknown --lang '${lang}' (expected ${LANGS.join(' | ')})`);
-  if (!lang) lang = (positionals[0] === '-' ? null : langOfPath(positionals[0])) ?? 'js';
   let outlineDepth = 0;
   if (values.outline !== undefined) {
     outlineDepth = parseInt(values.outline, 10);
@@ -572,13 +576,13 @@ function main() {
   }
   if (values.clike && !outlineDepth) fail('--clike only applies to --outline');
 
-  let src;
-  try {
-    src = positionals[0] === '-' ? readFileSync(0, sourceEncoding(lang)) : readFileSync(positionals[0], sourceEncoding(lang));
-  } catch { fail(`cannot read '${positionals[0]}'`); }
+  let src, codec;
+  try { ({ src, lang, codec } = readSource(positionals[0], lang)); } catch { fail(`cannot read '${positionals[0]}'`); }
 
-  if (values.report) { process.stdout.write(reportView(src, lang) + '\n'); return; }
-  process.stdout.write((outlineDepth ? outlineView(src, lang, outlineDepth, { clike: !!values.clike }) : dumpTokens(src, mode, lang)) + '\n');
+  // a compressed file: what was unwrapped first, then the format's view of the data
+  const head = codecLines(codec).map((l) => l + '\n').join('');
+  if (values.report) { process.stdout.write(head + reportView(src, lang) + '\n'); return; }
+  process.stdout.write(head + (outlineDepth ? outlineView(src, lang, outlineDepth, { clike: !!values.clike }) : dumpTokens(src, mode, lang)) + '\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
 import { crc32 } from './bytes.js';
+import { gunzip } from './codecs/gzip.js';
+import { langOfFile } from './codecs/index.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
@@ -1293,6 +1295,76 @@ test('tar: lossless on seeded random cuts, flips and copied blocks', () => {
     assert.equal(tokenizeAs(s, 'tar').reconstruct(), s, b.toString('hex'));
     reportView(s, 'tar');
     outlineView(s, 'tar', 99, { clike: true });
+  }
+});
+
+// gzip lives in codecs/, outside the tokenizers: tdump unwraps it, then the
+// inner format reads the bytes
+const gzKinds = (b) => gunzip(b).findings.map((f) => f.kind);
+
+test('gzip: .tar.gz unwrapped before the tar mode, the tokenizer never sees it', () => {
+  const gz = readFileSync('samples/sample.tar.gz');
+  const g = gunzip(gz);
+  assert.ok(g.bytes.equals(readFileSync('samples/sample.tar')));
+  assert.deepEqual(g.findings, []);
+  assert.equal(g.members[0].name, 'sample.tar');
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.tar.gz'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^gzip: 1 member, 570 -> 10240 bytes, name "sample\.tar"/);
+  assert.match(r.stdout, /report \(tar\): \d+ tokens, 10240 bytes, lossless PASS/);
+  assert.match(r.stdout, /members: 6 \(file 4, dir 1, symlink 1\)/);
+  // the format comes from the inner name, or from the bytes on stdin
+  assert.equal(langOfFile('x.tgz'), 'tar');
+  assert.equal(langOfFile('x.svgz'), 'xml');
+  assert.equal(langOfFile('x.json.gz'), 'json5');
+  const o = spawnSync(process.execPath, ['tdump.js', '--outline', '2', '-'], { input: gz, encoding: 'utf8' });
+  assert.match(o.stdout, /\n\{ tar\n/);
+  const f = spawnSync(process.execPath, ['tfind.js', 'totals', 'samples/sample.tar.gz'], { encoding: 'utf8' });
+  assert.match(f.stdout, /match\(es\) for "totals"/);
+});
+
+test('gzip: findings on the wrapper — damage, and where gzip readers disagree', () => {
+  const gz = readFileSync('samples/sample.tar.gz');
+  const flip = (i) => { const b = Buffer.from(gz); b[i < 0 ? b.length + i : i] ^= 1; return b; };
+  const one = (data, flags, extra) => Buffer.concat([Buffer.from([0x1f, 0x8b, 8, flags, 0, 0, 0, 0, 0, 3]), extra, deflateRawSync(data), Buffer.alloc(4, 0), Buffer.alloc(4, 0)]);
+  const fixTrailer = (b, data) => { b.writeUInt32LE(crc32(data), b.length - 8); b.writeUInt32LE(data.length, b.length - 4); return b; };
+  assert.deepEqual(gzKinds(gz.subarray(0, 300)), ['gzip-data-cut-off']);
+  assert.deepEqual(gzKinds(gz.subarray(0, gz.length - 3)), ['gzip-trailer-cut-off']);
+  assert.deepEqual(gzKinds(gz.subarray(0, 12)), ['gzip-header-cut-off']);
+  assert.deepEqual(gzKinds(flip(-6)), ['gzip-crc-mismatch']);
+  assert.deepEqual(gzKinds(flip(-2)), ['gzip-size-mismatch']);
+  const reserved = Buffer.from(gz); reserved[3] |= 0x80;
+  assert.deepEqual(gzKinds(reserved), ['gzip-reserved-flags']);
+  assert.deepEqual(gzKinds(Buffer.concat([gz, gz])), ['gzip-multiple-members']);
+  assert.equal(gunzip(Buffer.concat([gz, gz])).bytes.length, 20480);
+  assert.deepEqual(gzKinds(Buffer.concat([gz, Buffer.alloc(64)])), ['gzip-trailing-zeros']);
+  assert.deepEqual(gzKinds(Buffer.concat([gz, Buffer.from('junk')])), ['gzip-trailing-bytes']);
+  const data = Buffer.from('hello');
+  assert.deepEqual(gzKinds(fixTrailer(one(data, 8, Buffer.from('../x\0', 'latin1')), data)), ['gzip-unsafe-name']);
+  assert.deepEqual(gzKinds(fixTrailer(one(data, 8, Buffer.from('x.txt\0', 'latin1')), data)), []);
+  // FHCRC: the low 16 bits of the header's CRC-32
+  const h = Buffer.from([0x1f, 0x8b, 8, 2, 0, 0, 0, 0, 0, 3]);
+  const hcrc = Buffer.alloc(2); hcrc.writeUInt16LE(crc32(h) & 0xFFFF);
+  assert.deepEqual(gzKinds(fixTrailer(one(data, 2, hcrc), data)), []);
+  assert.deepEqual(gzKinds(fixTrailer(one(data, 2, Buffer.alloc(2)), data)), ['gzip-header-crc']);
+  // a cut-off .tar.gz: the tar mode reports the cut-off tar too
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', '--lang', 'tar', '-'], { input: gz.subarray(0, 300), encoding: 'utf8' });
+  assert.match(r.stdout, /gzip findings \(1\):\n {2}offset {7}\d+ {2}gzip-data-cut-off/);
+  assert.match(r.stdout, /lossless PASS/);
+  assert.match(r.stdout, /cut-off|no-end-marker/);
+});
+
+test('gzip: seeded random cuts and flips never throw', () => {
+  const gz = readFileSync('samples/sample.tar.gz');
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  for (let i = 0; i < 400; i++) {
+    let b = Buffer.from(gz);
+    if (rnd(2)) b = b.subarray(0, rnd(b.length + 1));
+    for (let k = rnd(4); k > 0 && b.length; k--) b[rnd(b.length)] ^= 1 << rnd(8);
+    const g = gunzip(b);
+    const s = g.bytes.toString('latin1');
+    assert.equal(tokenizeAs(s, 'tar').reconstruct(), s);
   }
 });
 

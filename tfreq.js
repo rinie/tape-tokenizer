@@ -10,11 +10,12 @@
 // keyword/builtin — over whatever tree you point it at. Re-tuning the byte
 // table is then a data question, not an intuition.
 
-import { readFileSync, statSync, readdirSync } from 'node:fs';
+import { statSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { KLASS, KLASS_NAME, langOfPath, tokenizeAs, sourceEncoding } from './unilexer.js';
+import { KLASS, KLASS_NAME, tokenizeAs } from './unilexer.js';
+import { readSource, langOfFile } from './codecs/index.js';
 import { OP_LITERAL } from './token-tags.js';
 
 import { VERSION } from './version.js';
@@ -77,10 +78,10 @@ function analyze(files) {
   let files_ = 0; let tokens = 0; let bytes = 0;
 
   for (const path of files) {
-    const lang = langOfPath(path);
+    let lang = langOfFile(path);
     if (!lang) continue;
     let src;
-    try { src = readFileSync(path, sourceEncoding(lang)); } catch { continue; }
+    try { ({ src, lang } = readSource(path, lang)); } catch { continue; }
     const u = tokenizeAs(src, lang);
     files_++; tokens += u.length; bytes += src.length;
 

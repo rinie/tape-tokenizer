@@ -29,3 +29,5 @@
 *.png  binary
 *.tar  binary
 *.pdf  binary
+*.gz binary
+*.tgz binary

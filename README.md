@@ -95,6 +95,14 @@ grammared into an AST.
   and the places tar readers disagree — ustar, GNU and pax mixed, a pax size
   that reframes the data, a lone zero block, names that leave the
   directory. Checked against every case of tar-minefield.
+- **Compressed files (`.tar.gz`, `.tgz`, any `.gz`).** Unwrapped before
+  tokenizing by `codecs/`, outside the tokenizers: the inner file's own mode
+  reads the decompressed bytes (`x.tar.gz` → tar, `x.svgz` → xml; on stdin,
+  a tar is recognised by its magic). The tools print a `gzip:` line first
+  (members, sizes, the stored name) and the wrapper's own findings by offset
+  in the compressed file: CRC or size mismatch, cut-off data or trailer,
+  several members, trailing bytes, a stored name that `gunzip -N` would
+  write outside the directory.
 - **PDF (`.pdf`).** The object syntax goes on the tape as the token
   language it is — names, numbers, strings, `<< >>` dicts and `[ ]` arrays
   inside `obj { … }` elements, streams as `stream { data }`, the xref table's
@@ -173,6 +181,8 @@ node tdump.js --outline 99 --clike samples\sample.tar
                                 :: tar: pax: path="…" then file "…": 55 bytes, 0644, …
 node tdump.js --report samples\sample.tar
                                 :: findings by byte offset, format, members, the end
+node tdump.js --report samples\sample.tar.gz
+                                :: gzip: 1 member, 570 -> 10240 bytes, …; then the tar report
 node tdump.js --outline 99 samples\sample.pdf
                                 :: pdf: 3 0 obj << /Type /Page … >>, xref, trailer, %%EOF
 node tdump.js --report samples\sample.pdf
