@@ -52,7 +52,19 @@ tar, where readers disagree (#123), PDF (#124), and zip's own
 disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
 After it, zstd in the same layer (#129), PDF object streams (#130), and
-tfind on binary formats (#131).
+tfind on binary formats (#131), cut as **v0.18.0**.
+
+## v0.18.0 · 2026-12-05
+
+Three steps after v0.17.0 (#129–#131), each reaching what was compressed
+or hidden. **zstd** joins gzip in the `codecs/` layer, kept out of the
+tokenizers: `.tar.zst` reads as tar, its frames walked by hand for
+findings on damage and on where zstd readers disagree. **PDF object
+streams**, where most objects of a modern PDF live, are decoded: the
+outline shows their objects under their stream, and `--report` checks them
+against the xref; the PDF stream filters move into `codecs/` too.
+**tfind** on a binary format zooms to the format's own outline lines
+instead of raw bytes.
 
 ## PR #131 — tfind: binary formats zoom to their outline lines · 2026-12-05
 
