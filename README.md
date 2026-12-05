@@ -212,6 +212,9 @@ node tfind.js -u 2 "PRINT?rawJob=true" "openapi-exploration\transsmart\Transsmar
                                 :: nearest ancestor; drop it to see the breadcrumb first)
 node tfind.js 25.50 samples\sample.html
                                 :: in HTML the breadcrumb is the enclosing elements
+node tfind.js totals samples\sample.tar.gz
+                                :: binary formats zoom to their outline line:
+                                :: file "data/totals.csv": 55 bytes, 0644, …
                                 :: (td <- tr <- tbody <- table#orders <- body <- html)
 node scan.js --help             :: full usage
 ```

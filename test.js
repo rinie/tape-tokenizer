@@ -1321,7 +1321,23 @@ test('gzip: .tar.gz unwrapped before the tar mode, the tokenizer never sees it',
   const o = spawnSync(process.execPath, ['tdump.js', '--outline', '2', '-'], { input: gz, encoding: 'utf8' });
   assert.match(o.stdout, /\n\{ tar\n/);
   const f = spawnSync(process.execPath, ['tfind.js', 'totals', 'samples/sample.tar.gz'], { encoding: 'utf8' });
-  assert.match(f.stdout, /match\(es\) for "totals"/);
+  assert.match(f.stdout, /^gzip: 1 member, .*\n2 match\(es\) for "totals"/);
+});
+
+test('tfind: a binary format zooms to its outline lines, not raw bytes', () => {
+  const run = (...a) => spawnSync(process.execPath, ['tfind.js', ...a], { encoding: 'utf8' }).stdout;
+  const tar = run('totals', 'samples/sample.tar');
+  assert.match(tar, /zoomed to the nearest labelled ancestor \("file", tokens \d+\.\.\d+\):\n\nfile "data\/totals\.csv": 55 bytes, 0644, 2026-12-01 08:00\n/);
+  assert.match(tar, /\n\nsymlink "latest" → "data\/totals\.csv"\n/);
+  assert.ok(!tar.includes('0000644'), 'no raw header bytes');
+  // a pdf match inside a dict or stream zooms to its obj, as the outline draws it
+  const pdf = run('Orders', 'samples/sample.pdf');
+  assert.match(pdf, /breadcrumb \(innermost first\): stream <- obj\nzoomed to the nearest labelled ancestor \("obj", tokens \d+\.\.\d+\):\n\n6 0 obj << \/Length 99 >> stream <99 bytes>\n/);
+  assert.match(pdf, /\n\n5 0 obj << \/Title "Orders report" /);
+  const zip = run('totals', 'samples/sample.zip');
+  assert.match(zip, /\n\nentry "data\/totals\.csv": deflate, 33 → 520 bytes\n/);
+  // a nested unit keeps its own nesting, dedented
+  assert.match(run('-i', 'exif', 'samples/sample.jpg'), /\n\nAPP1 "Exif" \{\n {2}tiff/);
 });
 
 test('gzip: findings on the wrapper — damage, and where gzip readers disagree', () => {
