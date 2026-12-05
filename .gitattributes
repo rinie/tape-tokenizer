@@ -31,3 +31,4 @@
 *.pdf  binary
 *.gz binary
 *.tgz binary
+*.zst binary

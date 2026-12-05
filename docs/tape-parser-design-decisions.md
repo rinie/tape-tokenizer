@@ -864,6 +864,8 @@ they are the view's, as zip's CRCs are.
   sees it, so the tape's offsets are the decompressed data's and the
   tokenizers stay free of compression; the wrapper's own findings —
   CRC, size, members, trailing bytes, the stored name — come with it.
-  Other codecs, such as zstd, `.xz` and `.bz2`, would slot in beside gzip.)
+  zstd followed the same way: its frames walked by hand, node:zlib
+  decompressing each. `.xz` and `.bz2` would slot in beside them, but
+  Node has no decoder for either, so they would need a dependency.)
 - **tfind on binary data**: its zoomed view prints raw bytes; it should
   print the outline's labels instead.

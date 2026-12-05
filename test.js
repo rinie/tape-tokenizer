@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
 import { crc32 } from './bytes.js';
 import { gunzip } from './codecs/gzip.js';
+import { unzstd } from './codecs/zstd.js';
 import { langOfFile } from './codecs/index.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
@@ -1364,6 +1365,63 @@ test('gzip: seeded random cuts and flips never throw', () => {
     for (let k = rnd(4); k > 0 && b.length; k--) b[rnd(b.length)] ^= 1 << rnd(8);
     const g = gunzip(b);
     const s = g.bytes.toString('latin1');
+    assert.equal(tokenizeAs(s, 'tar').reconstruct(), s);
+  }
+});
+
+// zstd, the same codec layer: frames walked by hand, node:zlib decompresses
+const zstKinds = (b) => unzstd(b).findings.map((f) => f.kind);
+// a hand-written frame: header descriptor, window descriptor, [dictionary
+// ID], one raw last block holding data
+const zstFrame = (fhd, wd, dict, data) => Buffer.concat([Buffer.from([0x28, 0xb5, 0x2f, 0xfd, fhd, wd]), dict, Buffer.from([((data.length << 3) | 1) & 0xff, (data.length << 3) >> 8, 0]), data]);
+
+test('zstd: .tar.zst unwrapped before the tar mode, like gzip', () => {
+  const zst = readFileSync('samples/sample.tar.zst');
+  const z = unzstd(zst);
+  assert.ok(z.bytes.equals(readFileSync('samples/sample.tar')));
+  assert.deepEqual(z.findings, []);
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.tar.zst'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^zstd: 1 frame, 530 -> 10240 bytes, window 10 KiB, 1 block, checksum/);
+  assert.match(r.stdout, /report \(tar\): \d+ tokens, 10240 bytes, lossless PASS/);
+  assert.equal(langOfFile('x.tzst'), 'tar');
+  assert.equal(langOfFile('x.tar.zst'), 'tar');
+  const o = spawnSync(process.execPath, ['tdump.js', '--outline', '2', '-'], { input: zst, encoding: 'utf8' });
+  assert.match(o.stdout, /\n\{ tar\n/);
+});
+
+test('zstd: findings on the frames — damage, and where zstd readers disagree', () => {
+  const zst = readFileSync('samples/sample.tar.zst');
+  const flip = (i, x = 1) => { const b = Buffer.from(zst); b[i < 0 ? b.length + i : i] ^= x; return b; };
+  assert.deepEqual(zstKinds(zst.subarray(0, 300)), ['zstd-block-cut-off']);
+  assert.deepEqual(zstKinds(zst.subarray(0, zst.length - 2)), ['zstd-checksum-cut-off']);
+  assert.deepEqual(zstKinds(flip(-1)), ['zstd-checksum-mismatch']);
+  assert.deepEqual(zstKinds(flip(4, 8)), ['zstd-bad-data', 'zstd-reserved-bit']);
+  assert.deepEqual(zstKinds(Buffer.concat([zst, zst])), ['zstd-multiple-frames']);
+  assert.equal(unzstd(Buffer.concat([zst, zst])).bytes.length, 20480);
+  assert.deepEqual(zstKinds(Buffer.concat([zst, Buffer.alloc(9)])), ['zstd-trailing-zeros']);
+  assert.deepEqual(zstKinds(Buffer.concat([zst, Buffer.from('xx')])), ['zstd-trailing-bytes']);
+  const skip = Buffer.alloc(12); skip.writeUInt32LE(0x184D2A5E, 0); skip.writeUInt32LE(4, 4);
+  assert.deepEqual(zstKinds(Buffer.concat([skip, zst])), ['zstd-skippable-frame']);
+  assert.ok(unzstd(Buffer.concat([skip, zst])).bytes.equals(readFileSync('samples/sample.tar')));
+  const data = Buffer.from('hello');
+  // window descriptor 0x50: 2^(10+10) = 1 MiB; 0x70: 16 MiB, over the 8 MiB every decoder supports
+  assert.deepEqual(zstKinds(zstFrame(0, 0x50, Buffer.alloc(0), data)), []);
+  assert.ok(unzstd(zstFrame(0, 0x50, Buffer.alloc(0), data)).bytes.equals(data));
+  assert.deepEqual(zstKinds(zstFrame(0, 0x70, Buffer.alloc(0), data)), ['zstd-large-window']);
+  assert.deepEqual(zstKinds(zstFrame(1, 0x50, Buffer.from([7]), data)), ['zstd-needs-dictionary']);
+  assert.deepEqual(zstKinds(Buffer.from('not zstd')), ['zstd-bad-magic']);
+});
+
+test('zstd: seeded random cuts and flips never throw', () => {
+  const zst = readFileSync('samples/sample.tar.zst');
+  let seed = 11;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  for (let i = 0; i < 400; i++) {
+    let b = Buffer.from(zst);
+    if (rnd(2)) b = b.subarray(0, rnd(b.length + 1));
+    for (let k = rnd(4); k > 0 && b.length; k--) b[rnd(b.length)] ^= 1 << rnd(8);
+    const s = unzstd(b).bytes.toString('latin1');
     assert.equal(tokenizeAs(s, 'tar').reconstruct(), s);
   }
 });

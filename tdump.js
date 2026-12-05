@@ -190,6 +190,11 @@ OPTIONS
                    line comes first, with the wrapper's findings (CRC,
                    size, cut off, several members, trailing bytes, an
                    unsafe stored name) by offset in the compressed file.
+                   A zstd file (.zst, .tzst, or any input starting with a
+                   zstd frame) likewise, with a zstd: line and findings on
+                   its frames (checksum, cut off, several or skippable
+                   frames, trailing bytes, a window over 8 MiB, a
+                   dictionary it needs).
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
