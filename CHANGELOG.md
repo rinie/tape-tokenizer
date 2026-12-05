@@ -51,6 +51,34 @@ split into modules of their own (#121), cut as **v0.15.0**. After it,
 tar, where readers disagree (#123), PDF (#124), and zip's own
 disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
+After it, zstd in the same layer (#129).
+
+## PR #129 — zstd: .tar.zst through the codec layer · 2026-12-05
+
+- `codecs/zstd.js` beside `codecs/gzip.js`; `codecs/index.js` now picks a
+  codec by its magic bytes from a list of two. `.zst` reads as its inner
+  file and `.tar.zst`/`.tzst` as tar; the tokenizers are unchanged.
+- The frames are walked by hand (RFC 8878): the header's fields, every
+  block header, the checksum. That way frame boundaries and trailing bytes
+  are known without decompressing, and `node:zlib` (Node 22.15+)
+  decompresses each data frame on its own. Findings, by offset in the
+  compressed file: damage (`zstd-checksum-mismatch`, `zstd-block-cut-off`,
+  `zstd-checksum-cut-off`, `zstd-header-cut-off`, `zstd-bad-data`,
+  `zstd-reserved-bit`, `zstd-reserved-block-type`, `zstd-block-too-large`,
+  `zstd-size-mismatch`, `zstd-bad-magic`) and where zstd readers disagree:
+  several data frames (`zstd-multiple-frames`), skippable frames, data
+  every decoder passes over in silence (`zstd-skippable-frame`), bytes
+  after the last frame, which node's own decoder ignores without a word
+  (`zstd-trailing-zeros`, `zstd-trailing-bytes`), a window over the 8 MiB
+  a decoder must support (`zstd-large-window`), and a dictionary ID with
+  no dictionary (`zstd-needs-dictionary`).
+- Setback, accepted: node's zstd gives no partial output, so a cut-off
+  frame yields no data at all, where a cut-off gzip member still gives
+  the tar inside what was there.
+- `samples/sample.tar.zst` is `samples/sample.tar` at level 19 with a
+  checksum. DuckDB's three zstd test files decompress to the same bytes as
+  `zstdDecompressSync` and have no findings; 40,000 seeded cuts and flips
+  never throw.
 
 ## v0.17.0 · 2026-12-05
 

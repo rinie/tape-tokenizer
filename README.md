@@ -102,7 +102,12 @@ grammared into an AST.
   (members, sizes, the stored name) and the wrapper's own findings by offset
   in the compressed file: CRC or size mismatch, cut-off data or trailer,
   several members, trailing bytes, a stored name that `gunzip -N` would
-  write outside the directory.
+  write outside the directory. **zstd** (`.tar.zst`, `.tzst`, any `.zst`)
+  the same way: its frames walked by hand, a `zstd:` line (frames, window,
+  checksum), and findings for damage (checksum, cut-off blocks, reserved
+  bits) and where zstd readers disagree (several frames, skippable frames,
+  trailing bytes, a window over the 8 MiB every decoder must support, a
+  dictionary the file does not carry).
 - **PDF (`.pdf`).** The object syntax goes on the tape as the token
   language it is — names, numbers, strings, `<< >>` dicts and `[ ]` arrays
   inside `obj { … }` elements, streams as `stream { data }`, the xref table's
@@ -183,6 +188,8 @@ node tdump.js --report samples\sample.tar
                                 :: findings by byte offset, format, members, the end
 node tdump.js --report samples\sample.tar.gz
                                 :: gzip: 1 member, 570 -> 10240 bytes, …; then the tar report
+node tdump.js --report samples\sample.tar.zst
+                                :: zstd: 1 frame, 530 -> 10240 bytes, window 10 KiB, …
 node tdump.js --outline 99 samples\sample.pdf
                                 :: pdf: 3 0 obj << /Type /Page … >>, xref, trailer, %%EOF
 node tdump.js --report samples\sample.pdf
