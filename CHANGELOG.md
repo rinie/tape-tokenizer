@@ -53,7 +53,38 @@ disagreements (#125), cut as **v0.16.0**. After it, `.tar.gz` through a
 codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
 After it, zstd in the same layer (#129), PDF object streams (#130), and
 tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
-page tree (#133).
+page tree (#133) and the text PDF pages show, searchable (#134).
+
+## PR #134 — pdf: content streams, the text pages show, searchable · 2026-12-05
+
+- The pdf tokenizer gains a body mode (`tokenizePdf(src, { body: true })`):
+  the bytes are a run of tokens, not a file, so a content stream's
+  operators come out as keywords and an inline image's data (`ID … EI`) as
+  one TEXT. Content streams and object streams are tokenized this way, on
+  tapes of their own; the file's tape is unchanged.
+- New `formats/pdf.text.js` reads the text a page shows: the font each
+  string is in (`Tf`), what its codes mean (the font's ToUnicode CMap —
+  codespaces, `bfchar`, both `bfrange` forms — else WinAnsi or
+  `/Differences` glyph names), the strings `Tj`, `TJ`, `'` and `"` show.
+  Words break where the pen jumps: positions are followed through `Tm`,
+  `Td`, `TJ` gaps and the fonts' glyph widths, so per-glyph positioning
+  stays one word and words placed apart get a space.
+- The outline shows each page's content stream with its text
+  (`content of page 1: text "Orders report North 1250, South 2500"`), the
+  report each page's text, and tfind searches both the text pages show and
+  the objects inside object streams, zooming to the text object (decoded,
+  and its `BT … ET`) or the object.
+- Setbacks, corrected on the way: Adobe's simple TrueType fonts carry
+  ToUnicode maps written with 2-byte codes, which first decoded to U+FFFD
+  everywhere (a simple font's codes are one byte, whatever the map's
+  codespace says); and a space on every move spread per-glyph text out
+  (`h t t p s`) until the pen was followed with real glyph widths.
+- Not yet: text in form XObjects, fonts with no ToUnicode whose map lives
+  only in the embedded font program (U+FFFD, counted), encrypted files.
+- In the wild: text reads from 26 of the 45 local PDFs (datasheets,
+  invoices, Adobe's samples, Edge's); a fuzz of 1,500 damaged PDFs and
+  5,000 random content streams never throws, and every content tape is
+  lossless.
 
 ## PR #133 — pdf: the page tree · 2026-12-05
 

@@ -126,6 +126,11 @@ grammared into an AST.
   contents and fonts, inherited from the tree — and reports where a reader
   trusting another field would differ: a `/Count` that is not the number of
   pages, a `/Parent` that does not point back, a missing kid, a loop.
+  Page content streams are decoded and read as the token language they are
+  (`BT /F1 12 Tf (Hello) Tj ET`), on tapes of their own: the text each page
+  shows comes through its fonts (ToUnicode maps, simple encodings, glyph
+  widths for where words break) into the outline, the report and tfind,
+  which also searches inside object streams.
 - **Per-language lexical tables.** JS, C, Python, XML, HTML. The scanner is
   language-agnostic; the swappable table is the only thing that changes. Tables
   can be **harvested** from real TextMate grammars (`harvest.js`).
@@ -219,6 +224,9 @@ node tfind.js 25.50 samples\sample.html
 node tfind.js totals samples\sample.tar.gz
                                 :: binary formats zoom to their outline line:
                                 :: file "data/totals.csv": 55 bytes, 0644, …
+node tfind.js 1250 samples\sample.pdf
+                                :: also the text a PDF page shows, decoded:
+                                :: text "North 1250, South 2500" and its BT … ET
                                 :: (td <- tr <- tbody <- table#orders <- body <- html)
 node scan.js --help             :: full usage
 ```
