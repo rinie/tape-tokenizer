@@ -54,7 +54,17 @@ codec layer kept apart from the tokenizers (#127), cut as **v0.17.0**.
 After it, zstd in the same layer (#129), PDF object streams (#130), and
 tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
-**v0.19.0**. After it, tar's extracted tree (#136).
+**v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
+
+## v0.20.0 · 2026-12-13
+
+One step after v0.19.0 (#136) that closes tar-minefield. A **dry-run
+extraction** creates the members in order and reports where two
+extractors would write different trees: a path reused as another kind,
+members under a symlink or a file, and hardlinks that point nowhere,
+forward, at a symlink or directory, or at a target written again later.
+All 188 cases stay lossless, every case to reject now has a finding, and
+no case to accept gets one.
 
 ## PR #136 — tar: the extracted tree · 2026-12-05
 
