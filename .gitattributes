@@ -13,12 +13,14 @@
 *.py   text eol=lf
 *.xml  text eol=lf
 
-# iCalendar/vCard and email: CRLF is the format (RFC 5545, 5322), and the
+# iCalendar/vCard, email and MHTML: CRLF is the format (RFC 5545, 5322, 2557), and the
 # samples test it —
 # keep their bytes exactly as written, no conversion either way.
 *.ics  -text
 *.vcf  -text
 *.eml  -text
+*.mht  -text
+*.mhtml -text
 
 # zip and the formats built on it are binary: never converted, never diffed as text
 *.zip  binary

@@ -35,6 +35,7 @@ import { KLASS, KLASS_NAME, LANGS, tokenizeAs as tokenize } from './unilexer.js'
 import { readSource, codecLines } from './codecs/index.js';
 import { view as icsView } from './formats/ics.view.js';
 import { view as emlView } from './formats/eml.view.js';
+import { decodeEntities } from './entities.js';
 import { view as zipView } from './formats/zip.view.js';
 import { view as tarView } from './formats/tar.view.js';
 import { view as pdfView } from './formats/pdf.view.js';
@@ -92,7 +93,9 @@ OPTIONS
                    closed by its --boundary-- line, part ~ … ~ for each
                    part, message/rfc822 ~ … ~ for a forwarded mail, and a
                    body as one line: text/plain: "…" (quoted-printable
-                   decoded) or text/csv "totals.csv": base64, 26 bytes.
+                   decoded) or text/csv "totals.csv": base64, 26 bytes,
+                   named by its Content-Location when it has no file name
+                   (image/png "https://…/logo.png": base64, 70 bytes).
                    zip (read as bytes): each local entry one line
                    (entry "data/totals.csv": deflate, 33 → 520 bytes),
                    directory { file "…": …, @ offset } closed by the
@@ -124,7 +127,13 @@ OPTIONS
                    line ends, a fold that splits a character, UTF-8 read
                    as Latin-1 upstream, a line without ':'; eml also a
                    multipart with no close delimiter, no or an unused
-                   boundary, a bad header line, lines over 998 octets;
+                   boundary, a bad header line, lines over 998 octets,
+                   base64 or quoted-printable a strict decoder rejects,
+                   an unknown or a multipart's own transfer encoding, a
+                   duplicate Content-ID; in a multipart/related (MHTML,
+                   inline images) a cid: no part has, a resource nothing
+                   refers to, a start= or type= that does not match its
+                   root, a Content-Location used twice;
                    zip, by byte offset: a directory offset that is not a
                    local header, an entry the directory does not list,
                    names or sizes that differ, a wrong entry count,
@@ -177,7 +186,9 @@ OPTIONS
                    For ics also a summary: components, properties, folds
                    (continued with a space or a tab), line ends, the
                    longest line; for eml: header fields, bodies by type,
-                   multipart nesting, attachments, line ends; for zip:
+                   multipart nesting, transfer encodings, attachments,
+                   each multipart/related's root, resources and
+                   references (found, missing, external), line ends; for zip:
                    entries by method, sizes, CRCs checked; for tar: the
                    format, members by kind, extension headers, pax
                    keywords, the end and its padding; for pdf: version,
@@ -197,7 +208,7 @@ OPTIONS
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
                    .qmd -> qmd [Quarto block structure],
                    .ics/.vcf -> ics [iCalendar, vCard],
-                   .eml/.mht/.mhtml -> eml [MIME email],
+                   .eml/.mht/.mhtml -> eml [MIME email, MHTML],
                    .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
                    zip, .tar -> tar, .pdf -> pdf, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
                    raw files (.dng/.nef/.cr2/.arw/.rw2/.orf/.pef) -> tiff,
@@ -407,27 +418,6 @@ function clikeLabel(u, t, unmatched, html = false, decode = true, unindent = fal
     return JSON.stringify(txt.length > 60 ? txt.slice(0, 60) + '…' : txt);
   }
   return outlineLabel(u, t);
-}
-
-// Character references in --clike text are decoded (the view shows what the
-// text says, `"XML & the art"`, not how it was escaped). XML's five
-// predefined entities plus numeric references (&#38; &#x26;) everywhere;
-// in HTML also a handful of common named ones. An unknown or malformed
-// reference is left as written, never guessed at.
-const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-const HTML_ENTITIES = {
-  ...XML_ENTITIES, nbsp: ' ', copy: '©', reg: '®', trade: '™',
-  hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“',
-  rdquo: '”', laquo: '«', raquo: '»', middot: '·', times: '×', deg: '°',
-  euro: '€', shy: '­',
-};
-function decodeEntities(s, html) {
-  const named = html ? HTML_ENTITIES : XML_ENTITIES;
-  return s.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));/g, (m, dec, hex, name) => {
-    if (name !== undefined) return Object.hasOwn(named, name) ? named[name] : m;
-    const cp = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
-    return cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : m;
-  });
 }
 
 // HTML <script>/<style> hold raw text: '&amp;' there is four characters, not

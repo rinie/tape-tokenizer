@@ -43,15 +43,28 @@ grammared into an AST.
   joined. `tdump --report` says what an importer will meet: unclosed or
   orphan components, LF-only line ends, a fold that splits a character,
   UTF-8 read as Latin-1 upstream, and how the lines were folded.
-- **MIME email (`.eml`, `.mht`).** Header fields are elements like ics
+- **MIME email and MHTML (`.eml`, `.mht`, `.mhtml`).** Header fields are elements like ics
   properties; a multipart's `boundary=` declares its delimiter lines, so
   `multipart/mixed { … }` closes at `--boundary--` and each part is
   `part ~ … ~`, nested as deep as the mail goes; a forwarded
   `message/rfc822` is parsed as a mail of its own. The outline decodes
   encoded-word headers and quoted-printable bodies and shows an
-  attachment as its type, name and size; `--report` adds a multipart
-  with no close delimiter, a missing or unused boundary, a bad header
-  line and over-long lines.
+  attachment as its type, name (or the Content-Location it was saved
+  from) and size; `--report` adds a multipart with no close delimiter,
+  a missing or unused boundary, a bad header line and over-long lines.
+  Bodies are decoded the way a reader does (`formats/eml.parts.js`):
+  base64 and quoted-printable a strict decoder would reject, an unknown
+  or a multipart's own transfer encoding, and duplicate Content-IDs are
+  findings. A `multipart/related` — a saved web page (Chrome's `.mhtml`),
+  or a mail's inline images — is resolved as RFC 2557 says: its root
+  (`start=`, else the first part), its resources, and every reference
+  the HTML and CSS make (`src`, `srcset`, a `<link>`'s `href`, `url()`,
+  `@import`), by `cid:` or by Content-Location against the part's,
+  `Content-Base` or `<base href>`. A `cid:` no part has, a resource
+  nothing refers to, a `start=` or `type=` that does not match, and a
+  location used twice are findings; references that leave the file are
+  counted. tfind searches the decoded text of encoded HTML and plain
+  bodies (not script or style), where the source has `Belgi=C3=AB`.
 - **Zip archives (`.zip`, and `.docx`, `.xlsx`, `.epub`, `.jar`, … built
   on it) — the first binary format.** The file is read as latin1, one
   character per byte, so the tape's offsets are byte offsets and the
@@ -194,6 +207,11 @@ node tdump.js --outline 99 --clike samples\sample.eml
                                 :: … ~ }, text/csv "totals.csv": base64, 26 bytes
 node tdump.js --report samples\sample.eml
                                 :: findings, bodies by type, nesting, attachments
+node tdump.js --report samples\sample.mhtml
+                                :: a saved page: root, resources, references found,
+                                :: missing (cid:) or external
+node tfind.js België samples\sample.mhtml
+                                :: found in the quoted-printable HTML, decoded
 node tdump.js --outline 99 --clike samples\sample.zip
                                 :: zip: entry "data/totals.csv": deflate, 33 → 520 bytes,
                                 :: directory { file "…": … @ 127 }, the archive comment

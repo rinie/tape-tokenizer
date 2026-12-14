@@ -1,0 +1,42 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://example.org/orders/report.html
+Subject: Orders report
+Date: Tue, 01 Dec 2026 09:00:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/related;
+	type="text/html";
+	boundary="----MultipartBoundary--sample-report----"
+
+------MultipartBoundary--sample-report----
+Content-Type: text/html
+Content-ID: <frame-1@mhtml.blink>
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://example.org/orders/report.html
+
+<!DOCTYPE html><html><head><link rel=3D"stylesheet" type=3D"text/css" href=
+=3D"cid:css-1@mhtml.blink"><title>Orders report</title></head><body><h1>Ord=
+ers report =E2=80=93 Belgi=C3=AB</h1><p><img src=3D"images/logo.png" alt=3D=
+"logo"> Totals per order, not per line; see <a href=3D"https://example.org/=
+orders/">all orders</a>.</p><script>var note =3D "not shown";</script></bod=
+y></html>
+------MultipartBoundary--sample-report----
+Content-Type: text/css
+Content-Transfer-Encoding: quoted-printable
+Content-Location: cid:css-1@mhtml.blink
+
+@charset "utf-8";
+body { background: url("https://example.org/orders/images/bg.png"); font-fa=
+mily: sans-serif; }
+------MultipartBoundary--sample-report----
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-Location: https://example.org/orders/images/logo.png
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+------MultipartBoundary--sample-report----
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-Location: https://example.org/orders/images/bg.png
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+------MultipartBoundary--sample-report------

@@ -20,6 +20,8 @@ import { topLevelUnits } from './sfdiff.js';
 import { analyze } from './defuse.js';
 import { outlineView, reportView } from './tdump.js';
 import { parseCMap, fontDecoder, textObjects } from './formats/pdf.text.js';
+import { view as emlView } from './formats/eml.view.js';
+import { base64Problem, qpProblem } from './formats/eml.parts.js';
 import { deflateRawSync, deflateSync } from 'node:zlib';
 import { runSpec, KNOWN } from './conformance/commonmark.js';
 
@@ -829,13 +831,18 @@ test('ics and eml: lossless on seeded random mixes of their line kinds', () => {
       'X;A="b,c":v\r\n', 'bad\r\n', '\n', '\r', ';', ':', '\r\n'],
     tokenizeEml: ['Content-Type: multipart/mixed; boundary=a\r\n', 'Content-Type: multipart/alternative; boundary="b"\r\n',
       'Content-Type: message/rfc822\r\n', 'Subject: x\r\n', ' folded\r\n', '\r\n', '\n', '--a\r\n', '--a--\r\n', '--b\r\n', '--b--',
-      'text\r\n', 'From x\r\n', ':\r\n', '\r', '--', 'Content-Type:multipart/;boundary="b"\n', '--b\n'],
+      'text\r\n', 'From x\r\n', ':\r\n', '\r', '--', 'Content-Type:multipart/;boundary="b"\n', '--b\n',
+      'Content-Type: multipart/related; boundary=a; start="<x>"; type=text/html\r\n', 'Content-Type: text/html\r\n',
+      'Content-ID: <x>\r\n', 'Content-Location: cid:y\r\n', 'Content-Location: a/b.png\r\n', 'Content-Transfer-Encoding: base64\r\n',
+      'Content-Transfer-Encoding: quoted-printable\r\n', '<img src="cid:x"><base href="http://h/">\r\n', 'url(b.png) =ZZ\r\n', 'QUJD=\r\n'],
   };
   for (const [mode, parts] of Object.entries(cases)) {
     for (let n = 0; n < 3000; n++) {
       let s = '';
       for (let k = 1 + rnd(14); k > 0; k--) s += parts[rnd(parts.length)];
-      assert.equal(new UniLexer()[mode](s).reconstruct(), s, `${mode} ${JSON.stringify(s)}`);
+      const u = new UniLexer()[mode](s);
+      assert.equal(u.reconstruct(), s, `${mode} ${JSON.stringify(s)}`);
+      if (mode === 'tokenizeEml') { emlView.report(u, 'eml', s); emlView.inner(u); }
     }
   }
 });
@@ -848,6 +855,61 @@ test('tdump --report eml: bodies, nesting, attachments, line ends', () => {
   assert.match(r.stdout, /multipart nesting: 2/);
   assert.match(r.stdout, /attachments:\n {4}text\/csv "totals.csv": base64, 26 bytes\n/);
   assert.match(r.stdout, /line ends: CRLF 52, LF 0/);
+});
+
+test('eml: an MHTML page — root, resources, references by cid: and by location', () => {
+  const src = readFileSync('samples/sample.mhtml', 'utf8');
+  assert.equal(new UniLexer().tokenizeEml(src).reconstruct(), src);
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.mhtml'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /findings: none/);
+  assert.match(r.stdout, /transfer encodings: quoted-printable 2, base64 2/);
+  assert.match(r.stdout, /attachments: none/);                 // resources, not attachments
+  assert.match(r.stdout, /multipart\/related: 1\n {4}root: text\/html "https:\/\/example.org\/orders\/report.html"\n {4}resources: 3 \(text\/css 1, image\/png 2\)\n {4}references: 3 found, 0 missing, 0 external; unreferenced: 0/);
+  // the body's outline line is named by where it came from
+  assert.match(outlineView(src, 'eml', 99, { clike: true }), /image\/png "https:\/\/example.org\/orders\/images\/logo.png": base64, 70 bytes/);
+  // tfind reads the quoted-printable HTML decoded, its text only
+  const f = spawnSync(process.execPath, ['tfind.js', 'België', 'samples/sample.mhtml'], { encoding: 'utf8' });
+  assert.match(f.stdout, /1 match\(es\)/);
+  assert.match(f.stdout, /text <- text\/html "https:\/\/example.org\/orders\/report.html" <- multipart\/related/);
+  const units = emlView.inner(new UniLexer().tokenizeEml(src)).flatMap((x) => x.units.map((n) => n.text));
+  assert.ok(units.includes('Orders report – België'));
+  assert.ok(!units.some((x) => x.includes('not shown')));       // script is not text
+});
+
+test('eml: MIME findings — encodings, Content-IDs, multipart/related', () => {
+  const kinds = (s) => emlView.report(new UniLexer().tokenizeEml(s), 'eml', s).findings.map((f) => f.kind);
+  const one = (hs, body) => `${hs.join('\r\n')}\r\n\r\n${body}\r\n`;
+  assert.equal(base64Problem('QUJD\r\nREVG'), '');
+  assert.match(base64Problem('QUJ'), /not a multiple of four \(no padding\)/);
+  assert.match(base64Problem('QU=D'), /before the end/);
+  assert.match(base64Problem('QU.D'), /not in the alphabet/);
+  assert.equal(qpProblem('a=3D=\r\nb= \r\nc=e9'), '');      // lower-case hex is decoded, not flagged
+  assert.match(qpProblem('100=ni'), /followed by "ni"/);
+  assert.deepEqual(kinds(one(['Content-Transfer-Encoding: base64'], 'QUJ')), ['bad-base64']);
+  assert.deepEqual(kinds(one(['Content-Transfer-Encoding: quoted-printable'], 'a=XYb')), ['bad-quoted-printable']);
+  assert.deepEqual(kinds(one(['Content-Transfer-Encoding: uuencode'], 'x')), ['unknown-transfer-encoding']);
+  assert.deepEqual(kinds(one(['Content-Transfer-Encoding: x-private'], 'x')), []);
+  const mp = (hs, parts, b = 'b') => one(hs, parts.map(([h, body]) => `--${b}\r\n${one(h, body)}`).join('') + `--${b}--`);
+  assert.deepEqual(kinds(mp(['Content-Type: multipart/mixed; boundary=b', 'Content-Transfer-Encoding: base64'], [[[], 'x']])), ['encoded-multipart']);
+  assert.deepEqual(kinds(mp(['Content-Type: multipart/mixed; boundary=b'], [[['Content-ID: <a@x>'], 'x'], [['Content-ID: <a@x>'], 'y']])), ['content-id-duplicate']);
+  const rel = (params, parts) => mp([`Content-Type: multipart/related; boundary=b${params}`], parts);
+  const html = (body, hs = []) => [['Content-Type: text/html', ...hs], body];
+  const png = (hs) => [['Content-Type: image/png', 'Content-Transfer-Encoding: base64', ...hs], 'QUJD'];
+  // found by Content-ID, by Content-Location relative to the root's, by <base href>
+  assert.deepEqual(kinds(rel('', [html('<img src="cid:i1@x">'), png(['Content-ID: <i1@x>'])])), []);
+  assert.deepEqual(kinds(rel('', [html('<img src="img/a.png">', ['Content-Location: http://h/p/index.html']), png(['Content-Location: http://h/p/img/a.png'])])), []);
+  assert.deepEqual(kinds(rel('', [html('<base href="http://h/q/"><img src="a.png">'), png(['Content-Location: http://h/q/a.png'])])), []);
+  // the HTML may sit in a multipart/alternative that is the root
+  const alt = `Content-Type: multipart/alternative; boundary=c\r\n\r\n--c\r\nContent-Type: text/html\r\n\r\n<img src="cid:i1@x">\r\n--c--`;
+  assert.deepEqual(kinds(`Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\n${alt}\r\n--b\r\n${one(['Content-Type: image/png', 'Content-ID: <i1@x>'], 'x')}--b--\r\n`), []);
+  assert.deepEqual(kinds(rel('', [html('<img src="cid:gone@x">'), png(['Content-ID: <i1@x>'])])), ['related-cid-missing', 'related-unreferenced']);
+  assert.deepEqual(kinds(rel('; start="<nope>"', [html('x', ['Content-ID: <r>'])])), ['related-start-missing']);
+  assert.deepEqual(kinds(rel('; type="text/html"', [png([])])), ['related-type-mismatch']);
+  assert.deepEqual(kinds(rel('', [html('<img src="http://h/a.png">'), png(['Content-Location: http://h/a.png']), png(['Content-Location: http://h/a.png'])])), ['content-location-duplicate', 'related-unreferenced']);
+  // external references are counted, not found
+  const s = rel('', [html('<img src="http://elsewhere/a.png"><a href="http://h/">link</a>')]);
+  assert.match(emlView.report(new UniLexer().tokenizeEml(s), 'eml', s).lines.join('\n'), /references: 0 found, 0 missing, 1 external; unreferenced: 0/);
 });
 
 // a minimal zip writer for the zip tests: [{ name, data, method: 0|8,

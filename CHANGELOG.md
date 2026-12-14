@@ -55,6 +55,57 @@ After it, zstd in the same layer (#129), PDF object streams (#130), and
 tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
 **v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
+After it, MHTML and MIME bodies read as a reader does (#138).
+
+## PR #138 — eml: MHTML, and MIME bodies read as a reader does · 2026-12-14
+
+- Prompted by Portable Markdown (`.pmd`, a new "PDF alternative" that
+  embeds fonts and images as base64 in one text file): MIME solved the same
+  problem in 1999 with `multipart/related` (RFC 2557) — a root document,
+  resources with their own headers, `cid:` and Content-Location
+  references — and Chrome still saves pages that way (`.mhtml`). The eml
+  mode already parsed the structure; this reads what it holds.
+- `formats/eml.parts.js`: the MIME entities on the tape (leaf bodies,
+  multiparts, forwarded messages) with their headers, decoded bodies, and
+  findings — `bad-base64` (outside the alphabet, padding inside, not a
+  multiple of four), `bad-quoted-printable` ('=' not starting a hex pair
+  or soft break; lower-case hex is decoded, not flagged),
+  `unknown-transfer-encoding`, `encoded-multipart`,
+  `content-id-duplicate`.
+- Each `multipart/related` is resolved: the root (`start=`, else the
+  first part), and every reference its HTML, CSS and SVG make, anywhere
+  under it (the HTML of a mail often sits in a `multipart/alternative`
+  that is the root) — by `cid:` (Content-ID, or Chrome's
+  `Content-Location: cid:…`) or by Content-Location against the part's,
+  `Content-Base` or `<base href>`. Findings: `related-cid-missing`,
+  `related-unreferenced`, `related-start-missing`,
+  `related-type-mismatch`, `content-location-duplicate`; references
+  that leave the file are counted as external.
+- `--report` adds transfer encodings and a `multipart/related:` block
+  (root, resources by type, references found / missing / external,
+  unreferenced); resources of a related are no longer listed as
+  attachments. A body without a file name is named by its
+  Content-Location in the outline. A body after a blank line (a layout
+  token before its text) is now one outline line too.
+- tfind: `view.inner` decodes quoted-printable and base64 HTML and plain
+  bodies in their charset; HTML is read on a tape of its own for its text
+  (not script or style), plain text by paragraph.
+- `entities.js`: tdump's character-reference decoder, shared.
+- `samples/sample.mhtml`: a hand-made saved page (QP HTML, CSS by
+  `cid:`, two PNGs by location, relative and absolute); `*.mht` and
+  `*.mhtml` keep their CRLF bytes in Git.
+- Checked: 8 pages saved by Chrome (Wikipedia, MDN, the RFC editor,
+  GitHub, …): no findings, every reference resolved, nothing unreferenced.
+  6,742 real messages from a local mail archive (2005–2026; not in the
+  repo): all lossless, none throws; findings went from 122 unreferenced
+  resources (a first version that only scanned the related's own
+  children) to 21, each checked by hand and real — HTML naming
+  `spacer.gif` where the parts only have Content-IDs, a forwarded
+  Outlook mail whose cid: and Content-ID disagree, unused Gmail inline
+  images — plus 32 missing cid: (Outlook's `filelist.xml`), 3 bad base64
+  and 2 bad quoted-printable. A 20,000-case mutation fuzz of MHTML and
+  eml never throws and stays lossless (it found one crash: a damaged page
+  leaving nameless tag tokens, now guarded).
 
 ## v0.20.0 · 2026-12-13
 
