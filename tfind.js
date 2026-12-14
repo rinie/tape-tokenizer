@@ -19,8 +19,9 @@
 // are elements, labelled by tag name (plus #id), so the zoom is the
 // innermost element around the match. A binary format zooms to its outline
 // lines; a PDF is also searched inside, where its view decodes: the objects
-// in object streams and the text its pages show; so is an email or MHTML
-// file: the text of its quoted-printable or base64 HTML and plain bodies.
+// in object streams and the text its pages show; so is an email, MHTML or
+// mbox file: the text of its quoted-printable or base64 HTML and plain
+// bodies (in an mbox, named by the message they are in).
 
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -178,7 +179,7 @@ function main() {
   if (lang && !LANGS.includes(lang)) fail(`unknown --lang '${lang}' (expected ${LANGS.join(' | ')})`);
   let src;
   let codec;
-  try { ({ src, lang, codec } = readSource(filePath, lang)); } catch { fail(`cannot read '${filePath}'`); }
+  try { ({ src, lang, codec } = readSource(filePath, lang)); } catch (e) { fail(`cannot read '${filePath}'${e.tooLarge ? `: ${e.message}` : ''}`); }
 
   const u = tokenize(src, lang);
   const binary = sourceEncoding(lang) === 'latin1';

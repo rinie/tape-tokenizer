@@ -65,6 +65,22 @@ grammared into an AST.
   location used twice are findings; references that leave the file are
   counted. tfind searches the decoded text of encoded HTML and plain
   bodies (not script or style), where the source has `Belgi=C3=AB`.
+- **Mailboxes (`.mbox`, and Thunderbird's folders, which have no
+  extension: an envelope first line says mbox).** Every line starting
+  `From ` separates, as mboxo, mboxrd and Thunderbird read it; each
+  message is `message ~ … ~` from its envelope line, holding what the
+  eml mode reads, so an unclosed multipart ends with its message.
+  `--report` adds text before the first envelope, a separator that is
+  not an envelope (a body line never escaped as `>From`, which splits
+  its message there; or, with header fields after it, an envelope
+  without a date), a Content-Length that does not match its body and
+  duplicate Message-IDs, and sums up the envelopes: senders, the range
+  of their dates, how many Date: headers are more than a day from their
+  envelope (the arrival time and the sending time disagree — sort by
+  the wrong one and a mail lands days down the list), `>From` lines and
+  blank lines before envelopes, then the eml summary over all messages.
+  tfind's decoded text names the message it is in (`message 2
+  "Subject" (date)`).
 - **Zip archives (`.zip`, and `.docx`, `.xlsx`, `.epub`, `.jar`, … built
   on it) — the first binary format.** The file is read as latin1, one
   character per byte, so the tape's offsets are byte offsets and the
@@ -212,6 +228,11 @@ node tdump.js --report samples\sample.mhtml
                                 :: missing (cid:) or external
 node tfind.js België samples\sample.mhtml
                                 :: found in the quoted-printable HTML, decoded
+node tdump.js --report samples\sample.mbox
+                                :: messages, envelope dates against Date:,
+                                :: Message-IDs, >From lines, then the eml summary
+node tfind.js café samples\sample.mbox
+                                :: decoded bodies, each named by its message
 node tdump.js --outline 99 --clike samples\sample.zip
                                 :: zip: entry "data/totals.csv": deflate, 33 → 520 bytes,
                                 :: directory { file "…": … @ 127 }, the archive comment

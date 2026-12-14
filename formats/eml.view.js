@@ -108,14 +108,14 @@ function report(u, lang, src) {
 // quoted-printable or base64 text body, decoded in its charset; HTML read
 // on a tape of its own for its text (not inside script or style), plain
 // text by paragraph. An unencoded body is searched on the tape itself.
-function inner(u) {
+function inner(u, src, outer = () => []) {
   const out = [];
   const m = model(u);
   m.entities.forEach((e) => {
     if (e.kind !== 'leaf' || (e.cte !== 'base64' && e.cte !== 'quoted-printable')) return;
     if (e.type !== 'text/html' && e.type !== 'text/plain') return;
     const txt = textOf(e);
-    const where = [e.type + (e.loc ? ` ${JSON.stringify(short(e.loc, 60))}` : ''), ...ancestry(e)].join(' <- ');
+    const where = [e.type + (e.loc ? ` ${JSON.stringify(short(e.loc, 60))}` : ''), ...ancestry(e), ...outer(e)].join(' <- ');
     const label = `${e.type} at ${e.at} (${e.cte}, decoded)`;
     const units = [];
     if (e.type === 'text/plain') {
@@ -144,4 +144,4 @@ function inner(u) {
 const ancestry = (e) => { const a = []; for (let p = e.parent; p; p = p.parent) a.push(p.type); return a; };
 
 const view = { line, report, inner };
-export { view, decodeWords };
+export { view, decodeWords, line, report, inner, emlHeader };

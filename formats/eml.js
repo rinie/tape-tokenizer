@@ -23,7 +23,32 @@ import { TAG_IMPLIED, KLASS, TAG_CLASS_XML } from '../tape-defs.js';
 // balance: a multipart without a boundary, one whose boundary never
 // appears, a header line that is not 'Name: value' (the body starts
 // there), lines over 998 octets (RFC 5322's limit; one finding, counted).
-export function tokenizeEml(src) {
+export function tokenizeEml(src) { return mime.call(this, src, false); }
+
+// ── mbox (RFC 4155) ───────────────────────────────────────────────────────
+// Messages one after another, each opened by an envelope line that starts
+// 'From ' (mboxo, mboxrd and Thunderbird alike: every line starting 'From '
+// separates, which is why a body line starting so is written '>From ').
+// Each message is an element `message ~` from its envelope line (TEXT) to
+// the next one, holding the entity the eml mode reads. Findings beyond the
+// eml ones: text before the first envelope; a separator line that does not
+// look like an envelope (sender, then an asctime date) — with header fields
+// after it an envelope without a date, else a body line that was never
+// escaped and splits its message there; a Content-Length header that does
+// not match its body.
+export function tokenizeMbox(src) { return mime.call(this, src, true); }
+
+// an envelope line's date: 'From sender Www Mmm dd hh:mm:ss [zone] yyyy'
+const ENVELOPE = /^From \S*\s+(?:[A-Z][a-z]{2},? +)?([A-Z][a-z]{2}) +(\d{1,2}) +(\d{1,2}:\d\d(?::\d\d)?)(?: +([A-Z]{2,5}|[+-]\d{4}))? +(\d{4})(?: +([A-Z]{2,5}|[+-]\d{4}))?\s*$/;
+export function envelopeDate(line) {
+  const m = ENVELOPE.exec(line);
+  if (!m) return null;
+  const zone = m[4] || m[6] || '';
+  const d = new Date(`${m[1]} ${m[2]} ${m[5]} ${m[3]} ${/^[+-]/.test(zone) ? zone : zone === 'UTC' || zone === 'GMT' || !zone ? '+0000' : zone}`);
+  return Number.isNaN(d.valueOf()) ? null : d;
+}
+
+function mime(src, mbox) {
   const tp = this._tape();
   const { emit, link } = tp;
   const len = src.length;
@@ -69,7 +94,7 @@ export function tokenizeEml(src) {
 
   // header fields from p up to the blank line (or limit): what the entity is
   const headers = (p, limit) => {
-    const info = { type: '', params: {}, cte: '', bodyAt: limit };
+    const info = { type: '', params: {}, cte: '', length: '', bodyAt: limit };
     while (p < limit) {
       let { ce, next } = lineAt(p);
       if (ce === p) { info.bodyAt = Math.min(next, limit); ws(p, info.bodyAt); return info; }   // the blank line
@@ -102,18 +127,19 @@ export function tokenizeEml(src) {
           }
         }
       } else if (lname === 'content-transfer-encoding') info.cte = value.trim().toLowerCase();
+      else if (lname === 'content-length') info.length = value.trim();
       p = next;
     }
     return info;                                               // headers run to the entity's end
   };
 
-  // an entity [p, limit): returns where it ends
+  // an entity [p, limit): returns its header fields
   const entity = (p, open, limit) => {
     const h = headers(p, limit);
     const type = h.type || 'text/plain';
     const b = h.bodyAt;
     if (type.startsWith('multipart/')) {
-      if (h.params.boundary) return multipart(b, type, h.params.boundary, open, limit);
+      if (h.params.boundary) { multipart(b, type, h.params.boundary, open, limit); return h; }
       found.push({ kind: 'boundary-missing', char: type, offset: p });
     }
     const idx = emit(0x7B, KLASS.TAG, type, b, depth);         // zero-width: the body follows
@@ -122,7 +148,7 @@ export function tokenizeEml(src) {
     else text(b, limit);
     depth--;
     link(idx, emit(TAG_IMPLIED, KLASS.TAG, type, limit, depth));
-    return limit;
+    return h;
   };
 
   const multipart = (b, type, bd, open, limit) => {
@@ -156,7 +182,41 @@ export function tokenizeEml(src) {
     return d ? d.at : limit;                                   // no close delimiter: unclosed
   };
 
-  entity(0, [], len);
+  if (!mbox) entity(0, [], len);
+  else {
+    // separators: 'From ' at the start of the file or of a line
+    const seps = [];
+    if (src.startsWith('From ')) seps.push(0);
+    for (let i = src.indexOf('\nFrom '); i !== -1; i = src.indexOf('\nFrom ', i + 1)) seps.push(i + 1);
+    const first = seps.length ? seps[0] : len;
+    if (/\S/.test(src.slice(0, first))) found.push({ kind: 'mbox-text-before-envelope', char: src.slice(0, 30).replace(/\r?\n[\s\S]*/, ''), offset: 0 });
+    text(0, first);
+    seps.forEach((at, i) => {
+      const end = i + 1 < seps.length ? seps[i + 1] : len;
+      const { ce, next } = lineAt(at);
+      if (!envelopeDate(src.slice(at, ce))) {
+        // header fields follow: an envelope with no date (Thunderbird can
+        // write a bare 'From '); else a body line that was never escaped
+        const { ce: hce } = lineAt(next);
+        const kind = /^[!-9;-~]+:/.test(src.slice(next, hce)) ? 'mbox-envelope-without-date' : 'mbox-separator-not-an-envelope';
+        found.push({ kind, char: src.slice(at, Math.min(ce, at + 40)), offset: at });
+      }
+      const idx = emit(0x7B, KLASS.TAG, 'message', at, depth);  // zero-width: the envelope line follows
+      depth++;
+      emit(0x54, KLASS.TEXT, src.slice(at, ce), at, depth);
+      ws(ce, Math.min(next, end));
+      const h = next < end ? entity(next, [], end) : null;
+      depth--;
+      link(idx, emit(TAG_IMPLIED, KLASS.TAG, 'message', end, depth));
+      if (h && h.length !== '') {
+        const n = Buffer.byteLength(src.slice(h.bodyAt, end));
+        const cl = /^\d+$/.test(h.length) ? Number(h.length) : NaN;
+        // the line break before the next envelope (or the end) may be the mbox's
+        const tail = src.endsWith('\r\n', end) ? 2 : src.endsWith('\n', end) ? 1 : 0;
+        if (!(cl === n || cl === n - tail || cl === n - 2 * tail)) found.push({ kind: 'mbox-content-length-mismatch', char: `Content-Length ${h.length}, body ${n} octets`, offset: h.bodyAt });
+      }
+    });
+  }
 
   let long = 0;
   let longAt = -1;

@@ -35,6 +35,7 @@ import { KLASS, KLASS_NAME, LANGS, tokenizeAs as tokenize } from './unilexer.js'
 import { readSource, codecLines } from './codecs/index.js';
 import { view as icsView } from './formats/ics.view.js';
 import { view as emlView } from './formats/eml.view.js';
+import { view as mboxView } from './formats/mbox.view.js';
 import { decodeEntities } from './entities.js';
 import { view as zipView } from './formats/zip.view.js';
 import { view as tarView } from './formats/tar.view.js';
@@ -43,7 +44,7 @@ import { view as imageView } from './formats/image.view.js';
 
 // each document or binary format's view, next to its tokenizer in formats/:
 // its outline lines (view.line), and what --report adds (view.report)
-const VIEWS = { ics: icsView, eml: emlView, zip: zipView, tar: tarView, pdf: pdfView, jpeg: imageView, tiff: imageView, png: imageView };
+const VIEWS = { ics: icsView, eml: emlView, mbox: mboxView, zip: zipView, tar: tarView, pdf: pdfView, jpeg: imageView, tiff: imageView, png: imageView };
 
 import { VERSION } from './version.js';
 
@@ -96,6 +97,8 @@ OPTIONS
                    decoded) or text/csv "totals.csv": base64, 26 bytes,
                    named by its Content-Location when it has no file name
                    (image/png "https://…/logo.png": base64, 70 bytes).
+                   mbox: message ~ … ~ for each message from its From
+                   envelope line, holding what eml shows.
                    zip (read as bytes): each local entry one line
                    (entry "data/totals.csv": deflate, 33 → 520 bytes),
                    directory { file "…": …, @ offset } closed by the
@@ -133,7 +136,11 @@ OPTIONS
                    duplicate Content-ID; in a multipart/related (MHTML,
                    inline images) a cid: no part has, a resource nothing
                    refers to, a start= or type= that does not match its
-                   root, a Content-Location used twice;
+                   root, a Content-Location used twice; mbox also text
+                   before the first envelope, a From line that is not an
+                   envelope (an unescaped body line, or an envelope
+                   without a date), a Content-Length that does not match,
+                   a duplicate Message-ID;
                    zip, by byte offset: a directory offset that is not a
                    local header, an entry the directory does not list,
                    names or sizes that differ, a wrong entry count,
@@ -188,7 +195,10 @@ OPTIONS
                    longest line; for eml: header fields, bodies by type,
                    multipart nesting, transfer encodings, attachments,
                    each multipart/related's root, resources and
-                   references (found, missing, external), line ends; for zip:
+                   references (found, missing, external), line ends; for
+                   mbox: messages, envelope senders and dates, Date:
+                   headers more than a day from their envelope,
+                   Message-IDs, >From lines, then the eml summary; for zip:
                    entries by method, sizes, CRCs checked; for tar: the
                    format, members by kind, extension headers, pax
                    keywords, the end and its padding; for pdf: version,
@@ -202,13 +212,15 @@ OPTIONS
                    camera, Orientation, dates, GPS; for png: size, chunks,
                    CRCs, image data, text chunks, EXIF.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
-                   json5 | qmd | ics | eml | zip | tar | pdf | jpeg | tiff | png. Default: detect from the
+                   json5 | qmd | ics | eml | mbox | zip | tar | pdf | jpeg | tiff | png. Default: detect from the
                    file extension (.xml/.svg -> xml, .html/.htm -> html,
                    .rs -> rust, .sql/.pks/.pkb -> sql [Oracle], .py -> py,
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
                    .qmd -> qmd [Quarto block structure],
                    .ics/.vcf -> ics [iCalendar, vCard],
                    .eml/.mht/.mhtml -> eml [MIME email, MHTML],
+                   .mbox/.mbx -> mbox [mailbox; also a file whose first
+                   line is a From envelope, like Thunderbird's folders],
                    .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
                    zip, .tar -> tar, .pdf -> pdf, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
                    raw files (.dng/.nef/.cr2/.arw/.rw2/.orf/.pef) -> tiff,
@@ -595,7 +607,7 @@ function main() {
   if (values.clike && !outlineDepth) fail('--clike only applies to --outline');
 
   let src, codec;
-  try { ({ src, lang, codec } = readSource(positionals[0], lang)); } catch { fail(`cannot read '${positionals[0]}'`); }
+  try { ({ src, lang, codec } = readSource(positionals[0], lang)); } catch (e) { fail(`cannot read '${positionals[0]}'${e.tooLarge ? `: ${e.message}` : ''}`); }
 
   // a compressed file: what was unwrapped first, then the format's view of the data
   const head = codecLines(codec).map((l) => l + '\n').join('');

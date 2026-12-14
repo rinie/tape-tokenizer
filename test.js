@@ -21,6 +21,8 @@ import { analyze } from './defuse.js';
 import { outlineView, reportView } from './tdump.js';
 import { parseCMap, fontDecoder, textObjects } from './formats/pdf.text.js';
 import { view as emlView } from './formats/eml.view.js';
+import { view as mboxView } from './formats/mbox.view.js';
+import { envelopeDate } from './formats/eml.js';
 import { base64Problem, qpProblem } from './formats/eml.parts.js';
 import { deflateRawSync, deflateSync } from 'node:zlib';
 import { runSpec, KNOWN } from './conformance/commonmark.js';
@@ -823,6 +825,57 @@ test('eml: findings — no close delimiter, no or unused boundary, a bad header 
   assert.deepEqual(kinds('From jane@example.com Tue Dec  1 09:00:00 2026\r\nSubject: x\r\n\r\nbody\r\n'), []);
 });
 
+test('mbox: messages split at envelopes, each read as eml; report and tfind', () => {
+  const src = readFileSync('samples/sample.mbox', 'utf8');
+  assert.equal(new UniLexer().tokenizeMbox(src).reconstruct(), src);
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.mbox'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /findings: none/);
+  assert.match(r.stdout, /messages: 3\n/);
+  assert.match(r.stdout, /envelope dates: 3 readable, 2026-12-01 … 2026-12-13/);
+  assert.match(r.stdout, /Date: headers: 3 readable; 1 more than a day from their envelope \(at most 12 days\)/);
+  assert.match(r.stdout, /'>From ' lines \(mboxrd escaping\): 1/);
+  assert.match(r.stdout, /bodies: text\/plain 3, text\/html 1/);
+  // each message's header fields are its own: the outline repeats them per message
+  const view = outlineView(src, 'mbox', 99, { clike: true }).split('\n').map((x) => x.trim());
+  assert.equal(view.filter((x) => x === 'message ~').length, 3);
+  assert.ok(view.includes('Subject: "Re: Agenda – café afterwards?"'));
+  // tfind: the decoded body, its crumb ending in the message
+  const f = spawnSync(process.execPath, ['tfind.js', 'café', 'samples/sample.mbox'], { encoding: 'utf8' });
+  assert.match(f.stdout, /2 match\(es\)/);
+  assert.match(f.stdout, /paragraph <- text\/plain <- multipart\/alternative <- message 2 "Re: Agenda – café afterwards\?" \(2026-12-02\)/);
+});
+
+test('mbox: envelopes, findings, and sniffing a file with no extension', () => {
+  assert.equal(envelopeDate('From - Mon Dec 01 09:15:02 2026').toISOString(), '2026-12-01T09:15:02.000Z');
+  assert.equal(envelopeDate('From MAILER-DAEMON Fri Jul  8 12:08:34 2011').toISOString(), '2011-07-08T12:08:34.000Z');
+  assert.equal(envelopeDate('From 1234@xxx Mon Dec 01 09:15:02 +0000 2026').toISOString(), '2026-12-01T09:15:02.000Z');
+  assert.equal(envelopeDate('From here on we go'), null);
+  const kinds = (s) => { const u = new UniLexer().tokenizeMbox(s); return [...u.repairMap(), ...mboxView.report(u, 'mbox', s).findings].map((f) => f.kind); };
+  const env = 'From - Mon Dec 01 09:15:02 2026\n';
+  assert.deepEqual(kinds(`${env}Subject: a\n\nbody\n\n${env}Subject: b\n\n>From me\n`), []);
+  assert.deepEqual(kinds(`hello\n${env}Subject: a\n\nx\n`), ['mbox-text-before-envelope']);
+  assert.deepEqual(kinds(`${env}Subject: a\n\nhi\nFrom me to you\n`), ['mbox-separator-not-an-envelope']);
+  assert.deepEqual(kinds(`${env}Subject: a\n\nhi\nFrom \r\nX-Account-Key: account1\r\n\r\nx\r\n`), ['mbox-envelope-without-date']);
+  assert.deepEqual(kinds(`${env}Content-Length: 99\n\nbody\n`), ['mbox-content-length-mismatch']);
+  assert.deepEqual(kinds(`${env}Content-Length: 5\n\nbody\n\n${env}Content-Length: 4\n\nbody\n`), []);
+  assert.deepEqual(kinds(`${env}Message-ID: <a@x>\n\nx\n${env}Message-ID: <a@x>\n\ny\n`), ['mbox-message-id-duplicate']);
+  // Content-IDs belong to their message: the same cid: in two mails is no
+  // duplicate, and a reference resolves within its own message only
+  const logo = (ref) => `${env}Content-Type: multipart/related; boundary=b\n\n--b\nContent-Type: text/html\n\n<img src="cid:${ref}">\n--b\nContent-Type: image/png\nContent-ID: <logo@x>\n\nx\n--b--\n`;
+  assert.deepEqual(kinds(logo('logo@x') + logo('logo@x')), []);
+  assert.deepEqual(kinds(logo('logo@x') + logo('gone@x')), ['related-cid-missing', 'related-unreferenced']);
+  // an unclosed multipart ends with its message, not in the next one
+  const open = `${env}Content-Type: multipart/mixed; boundary=b\n\n--b\n\nx\n${env}Subject: next\n\ny\n`;
+  assert.equal(outlineView(open, 'mbox', 99).split('\n').filter((x) => x === '{ message').length, 2);
+  // Thunderbird's folders have no extension: the envelope line says mbox
+  const dir = mkdtempSync(join(tmpdir(), 'tt-mbox-'));
+  writeFileSync(join(dir, 'Inbox'), readFileSync('samples/sample.mbox'));
+  const r = spawnSync(process.execPath, ['tdump.js', '--report', join(dir, 'Inbox')], { encoding: 'utf8' });
+  assert.match(r.stdout, /^report \(mbox\)/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('ics and eml: lossless on seeded random mixes of their line kinds', () => {
   let seed = 12345;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
@@ -835,6 +888,10 @@ test('ics and eml: lossless on seeded random mixes of their line kinds', () => {
       'Content-Type: multipart/related; boundary=a; start="<x>"; type=text/html\r\n', 'Content-Type: text/html\r\n',
       'Content-ID: <x>\r\n', 'Content-Location: cid:y\r\n', 'Content-Location: a/b.png\r\n', 'Content-Transfer-Encoding: base64\r\n',
       'Content-Transfer-Encoding: quoted-printable\r\n', '<img src="cid:x"><base href="http://h/">\r\n', 'url(b.png) =ZZ\r\n', 'QUJD=\r\n'],
+    tokenizeMbox: ['From - Mon Dec 01 09:15:02 2026\n', 'From x\n', '>From y\n', 'From MAILER-DAEMON Fri Jul  8 12:08:34 2011\r\n',
+      'Content-Type: multipart/mixed; boundary=a\n', '--a\n', '--a--\n', 'Subject: =?UTF-8?Q?caf=C3=A9?=\n', 'Message-ID: <m@x>\n',
+      'Content-Length: 5\n', 'Content-Length: x\n', 'Date: Mon, 1 Dec 2026 10:14:58 +0100\n', 'Content-Transfer-Encoding: base64\n',
+      'Content-Type: text/html\n', 'body\n', '\n', '\r\n', 'From ', ':\n'],
   };
   for (const [mode, parts] of Object.entries(cases)) {
     for (let n = 0; n < 3000; n++) {
@@ -843,6 +900,7 @@ test('ics and eml: lossless on seeded random mixes of their line kinds', () => {
       const u = new UniLexer()[mode](s);
       assert.equal(u.reconstruct(), s, `${mode} ${JSON.stringify(s)}`);
       if (mode === 'tokenizeEml') { emlView.report(u, 'eml', s); emlView.inner(u); }
+      if (mode === 'tokenizeMbox') { mboxView.report(u, 'mbox', s); mboxView.inner(u, s); }
     }
   }
 });
