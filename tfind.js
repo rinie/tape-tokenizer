@@ -19,7 +19,8 @@
 // are elements, labelled by tag name (plus #id), so the zoom is the
 // innermost element around the match. A binary format zooms to its outline
 // lines; a PDF is also searched inside, where its view decodes: the objects
-// in object streams and the text its pages show.
+// in object streams and the text its pages show; so is an email or MHTML
+// file: the text of its quoted-printable or base64 HTML and plain bodies.
 
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
