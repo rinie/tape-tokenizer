@@ -80,7 +80,12 @@ grammared into an AST.
   the wrong one and a mail lands days down the list), `>From` lines and
   blank lines before envelopes, then the eml summary over all messages.
   tfind's decoded text names the message it is in (`message 2
-  "Subject" (date)`).
+  "Subject" (date)`). A tape is one string, and Node's stop at 512 MiB:
+  a larger mbox is read in windows of 256 MiB (`--window <MB>` for
+  another size), each cut before a `From ` line and lossless on its
+  own; the report adds them up, with findings on their line in the
+  file. A zip or a pdf points back and forth by offset and cannot be
+  cut like that: past 512 MiB they are refused with the reason.
 - **Zip archives (`.zip`, and `.docx`, `.xlsx`, `.epub`, `.jar`, … built
   on it) — the first binary format.** The file is read as latin1, one
   character per byte, so the tape's offsets are byte offsets and the
@@ -233,6 +238,9 @@ node tdump.js --report samples\sample.mbox
                                 :: Message-IDs, >From lines, then the eml summary
 node tfind.js café samples\sample.mbox
                                 :: decoded bodies, each named by its message
+node tdump.js --report --window 0.0003 samples\sample.mbox
+                                :: the same report, read in 3 windows (any mbox
+                                :: past 512 MiB is, in 256 MiB windows)
 node tdump.js --outline 99 --clike samples\sample.zip
                                 :: zip: entry "data/totals.csv": deflate, 33 → 520 bytes,
                                 :: directory { file "…": … @ 127 }, the archive comment

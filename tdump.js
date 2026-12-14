@@ -32,7 +32,7 @@
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { KLASS, KLASS_NAME, LANGS, tokenizeAs as tokenize } from './unilexer.js';
-import { readSource, codecLines } from './codecs/index.js';
+import { openSource, codecLines } from './codecs/index.js';
 import { view as icsView } from './formats/ics.view.js';
 import { view as emlView } from './formats/eml.view.js';
 import { view as mboxView } from './formats/mbox.view.js';
@@ -235,6 +235,13 @@ OPTIONS
                    its frames (checksum, cut off, several or skippable
                    frames, trailing bytes, a window over 8 MiB, a
                    dictionary it needs).
+  -w, --window <MB>  Read an mbox in windows of about this many MiB, each
+                   cut before a From line and tokenized as a tape of its
+                   own. An mbox past the largest string Node holds (512
+                   MiB) is read in 256 MiB windows without asking: the
+                   outline and the dump go window by window, under a
+                   line naming its bytes and first line; the report adds
+                   the windows up, findings on their line in the file.
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
@@ -573,6 +580,49 @@ function dumpTokens(src, mode = 'brief', lang = 'js') {
   return lines.join('\n');
 }
 
+// --window <MB>: read an mbox in windows of about this many megabytes
+// (MiB); 0 or absent: one tape when the file fits in a string
+function windowBytes(v) {
+  if (v === undefined) return 0;
+  const mb = Number(v);
+  if (!(mb > 0)) fail(`invalid --window '${v}' (expected megabytes > 0)`);
+  return Math.max(1, Math.round(mb * 1024 * 1024));
+}
+
+// ── an mbox read in windows (codecs/index.js) ────────────────────────────────
+// each window its own tape; outline and dump print window by window, the
+// report adds the windows' totals and gives findings their line in the file
+const windowLine = (w, source) => `── window ${w.index + 1}: bytes ${w.start}–${w.end} of ${source.size}, from line ${w.line} ──`;
+function reportWindows(source) {
+  const view = VIEWS[source.lang];
+  const acc = view.totals();
+  let tokens = 0;
+  let count = 0;
+  let lossless = true;
+  const found = [];
+  for (const w of source.windows()) {
+    const u = tokenize(w.src, source.lang);
+    tokens += u.length;
+    count++;
+    if (u.reconstruct() !== w.src) lossless = false;
+    const fs = [...u.repairMap(), ...view.collect(u, w.src, acc, w.line)].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
+    // lines, counted on through the window
+    let at = 0;
+    let line = w.line;
+    for (const f of fs) {
+      const off = f.offset ?? f.startOffset ?? 0;
+      for (let i = w.src.indexOf('\n', at); i !== -1 && i < off; i = w.src.indexOf('\n', i + 1)) line++;
+      at = Math.max(at, off);
+      found.push({ line, f });
+    }
+  }
+  const out = [`report (${source.lang}): ${tokens} tokens, ${source.size} bytes read in ${count} windows, lossless ${lossless ? 'PASS' : 'FAIL'}`];
+  out.push(found.length ? `findings (${found.length}):` : 'findings: none');
+  for (const { line, f } of found) out.push(`  line ${String(line).padStart(5)}  ${f.kind}${f.char !== undefined ? `  ${JSON.stringify(f.char)}` : ''}`);
+  out.push(...view.lines(acc));
+  return out.join('\n');
+}
+
 function main() {
   let parsed;
   try {
@@ -586,6 +636,7 @@ function main() {
         clike:   { type: 'boolean' },
         report:  { type: 'boolean', short: 'r' },
         lang:    { type: 'string',  short: 'l' },
+        window:  { type: 'string',  short: 'w' },
         help:    { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'V' },
       },
@@ -606,11 +657,30 @@ function main() {
   }
   if (values.clike && !outlineDepth) fail('--clike only applies to --outline');
 
-  let src, codec;
-  try { ({ src, lang, codec } = readSource(positionals[0], lang)); } catch (e) { fail(`cannot read '${positionals[0]}'${e.tooLarge ? `: ${e.message}` : ''}`); }
+  const window = windowBytes(values.window);
+
+  let source;
+  try { source = openSource(positionals[0], lang, 'js', { window }); } catch (e) { fail(`cannot read '${positionals[0]}'${e.tooLarge ? `: ${e.message}` : ''}`); }
+  const { src, codec } = source;
+  lang = source.lang;
+  if (window && !source.windows) fail('--window only applies to an mbox');
 
   // a compressed file: what was unwrapped first, then the format's view of the data
   const head = codecLines(codec).map((l) => l + '\n').join('');
+  if (source.windows) {
+    process.stdout.write(head);
+    try {
+      if (values.report) process.stdout.write(reportWindows(source) + '\n');
+      else {
+        for (const w of source.windows()) {
+          let body = outlineDepth ? outlineView(w.src, lang, outlineDepth, { clike: !!values.clike }) : dumpTokens(w.src, mode, lang);
+          if (outlineDepth && w.index > 0) body = body.slice(body.indexOf('\n') + 1);   // the outline's header once
+          process.stdout.write(windowLine(w, source) + '\n' + body + '\n');
+        }
+      }
+    } catch (e) { if (e.tooLarge) fail(e.message); throw e; }
+    return;
+  }
   if (values.report) { process.stdout.write(head + reportView(src, lang) + '\n'); return; }
   process.stdout.write(head + (outlineDepth ? outlineView(src, lang, outlineDepth, { clike: !!values.clike }) : dumpTokens(src, mode, lang)) + '\n');
 }

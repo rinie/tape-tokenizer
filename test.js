@@ -13,7 +13,7 @@ import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
 import { crc32 } from './bytes.js';
 import { gunzip } from './codecs/gzip.js';
 import { unzstd } from './codecs/zstd.js';
-import { langOfFile } from './codecs/index.js';
+import { langOfFile, windowsOf } from './codecs/index.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
@@ -24,7 +24,7 @@ import { view as emlView } from './formats/eml.view.js';
 import { view as mboxView } from './formats/mbox.view.js';
 import { envelopeDate } from './formats/eml.js';
 import { base64Problem, qpProblem } from './formats/eml.parts.js';
-import { deflateRawSync, deflateSync } from 'node:zlib';
+import { deflateRawSync, deflateSync, gzipSync } from 'node:zlib';
 import { runSpec, KNOWN } from './conformance/commonmark.js';
 
 const L = new UniLexer();
@@ -873,6 +873,49 @@ test('mbox: envelopes, findings, and sniffing a file with no extension', () => {
   writeFileSync(join(dir, 'Inbox'), readFileSync('samples/sample.mbox'));
   const r = spawnSync(process.execPath, ['tdump.js', '--report', join(dir, 'Inbox')], { encoding: 'utf8' });
   assert.match(r.stdout, /^report \(mbox\)/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('mbox windows: cut before envelope lines, every byte once, lines counted on', () => {
+  const env = (i) => `From - Mon Dec 01 09:15:0${i} 2026\n`;
+  const box = Buffer.from([0, 1, 2, 3, 4].map((i) => `${env(i)}Subject: ${i}\n\n${'x'.repeat(i * 30)}\nFrom here\n\n`).join(''));
+  const read = (p, l) => box.subarray(p, p + l);
+  for (const size of [1, 7, 50, 100, 1e6]) {
+    const ws = [...windowsOf(read, box.length, size)];
+    assert.equal(ws.map((w) => w.src).join(''), box.toString(), `size ${size}`);
+    assert.ok(ws.every((w) => w.src.startsWith('From ')));
+    for (const w of ws) assert.equal(w.line, box.toString().slice(0, w.start).split('\n').length);
+    if (size === 1) assert.equal(ws.length, 10);          // a body's 'From here' cuts too, as a reader splits there
+  }
+  // a large mbox read in windows reports what one tape reports
+  const one = spawnSync(process.execPath, ['tdump.js', '--report', 'samples/sample.mbox'], { encoding: 'utf8' }).stdout;
+  const win = spawnSync(process.execPath, ['tdump.js', '--report', '--window', '0.0003', 'samples/sample.mbox'], { encoding: 'utf8' }).stdout;
+  assert.match(win, /^report \(mbox\): 183 tokens, 1345 bytes read in 3 windows, lossless PASS\n/);
+  assert.equal(win.split('\n').slice(1).join('\n'), one.split('\n').slice(1).join('\n'));
+  // findings land on their line in the file; a Message-ID seen in an earlier window is a duplicate
+  const dir = mkdtempSync(join(tmpdir(), 'tt-win-'));
+  const dup = `${env(0)}Message-ID: <a@x>\n\nx\n\n${env(1)}Subject: b\n\ny\n\n${env(2)}Message-ID: <a@x>\nContent-Length: 9\n\nz\n`;
+  writeFileSync(join(dir, 'dup.mbox'), dup);
+  const r = spawnSync(process.execPath, ['tdump.js', '-r', '-w', '0.00002', join(dir, 'dup.mbox')], { encoding: 'utf8' }).stdout;
+  assert.match(r, /in 3 windows/);
+  assert.match(r, /line {4}11 {2}mbox-message-id-duplicate {2}"<a@x>, first on line 1"/);
+  assert.match(r, /line {4}15 {2}mbox-content-length-mismatch/);
+  // a gzipped mbox is windowed after it is unwrapped
+  writeFileSync(join(dir, 'box.mbox.gz'), gzipSync(readFileSync('samples/sample.mbox')));
+  assert.match(spawnSync(process.execPath, ['tdump.js', '-r', '-w', '0.0003', join(dir, 'box.mbox.gz')], { encoding: 'utf8' }).stdout, /in 3 windows, lossless PASS/);
+  // tfind numbers messages through the file, and names the window
+  const f = spawnSync(process.execPath, ['tfind.js', '-w', '0.0003', 'café', 'samples/sample.mbox'], { encoding: 'utf8' }).stdout;
+  assert.match(f, /^2 match\(es\)/);
+  assert.match(f, /── window 2: bytes 349–1047 of 1345, from line 17 ──/);
+  assert.match(f, /<- message 2 "Re: Agenda/);
+  // the outline window by window
+  const o = spawnSync(process.execPath, ['tdump.js', '-o', '1', '-w', '0.0003', 'samples/sample.mbox'], { encoding: 'utf8' }).stdout;
+  assert.equal((o.match(/^── window \d/gm) || []).length, 3);
+  assert.equal((o.match(/^outline/gm) || []).length, 1);
+  // only an mbox
+  const e = spawnSync(process.execPath, ['tdump.js', '-w', '1', 'samples/sample.eml'], { encoding: 'utf8' });
+  assert.equal(e.status, 2);
+  assert.match(e.stderr, /--window only applies to an mbox/);
   rmSync(dir, { recursive: true, force: true });
 });
 
