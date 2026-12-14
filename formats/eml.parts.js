@@ -12,15 +12,26 @@ import { decodeEntities } from '../entities.js';
 const decodeBytes = (bytes, charset) => {
   try { return new TextDecoder(charset || 'utf-8').decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
 };
+// quoted-printable to bytes: '=XX' a byte, everything else as written
+// (UTF-8), in an encoded word '_' a space. Runs between escapes are
+// written whole: a mailbox holds megabytes of it.
+const HEX = /^[0-9A-Fa-f]{2}$/;
 const qpBytes = (s, underscoreSpace) => {
-  const out = [];
   const t = s.replace(/=\r?\n/g, '');                            // soft line breaks
-  for (let i = 0; i < t.length; i++) {
-    const h = t[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(t.slice(i + 1, i + 3)) ? t.slice(i + 1, i + 3) : null;
-    if (h) { out.push(parseInt(h, 16)); i += 2; } else if (underscoreSpace && t[i] === '_') out.push(0x20);
-    else out.push(...Buffer.from(t[i]));
+  const out = Buffer.allocUnsafe(Buffer.byteLength(t));         // decoding only shrinks
+  let n = 0;
+  let run = 0;
+  const flush = (end) => { if (end > run) n += out.write(underscoreSpace ? t.slice(run, end).replace(/_/g, ' ') : t.slice(run, end), n); };
+  for (let i = t.indexOf('='); i !== -1; i = t.indexOf('=', i)) {
+    const h = t.slice(i + 1, i + 3);
+    if (!HEX.test(h)) { i++; continue; }
+    flush(i);
+    out[n++] = parseInt(h, 16);
+    i += 3;
+    run = i;
   }
-  return Uint8Array.from(out);
+  flush(t.length);
+  return out.subarray(0, n);
 };
 
 // the header fields of the entity a body [t] belongs to: its siblings
@@ -120,7 +131,7 @@ function model(u) {
     if (u.classOf(t) !== KLASS.TAG || u.tagOf(t) !== 0x7B) continue;
     if (u.classOf(t + 1) === KLASS.PUNCT && u.lexemeOf(t + 1) === ':') continue;   // a header field
     const name = u.lexemeOf(t);
-    if (name === 'part') continue;
+    if (name === 'part' || name === 'message') continue;      // a multipart's part, an mbox message
     while (stack.length && stack[stack.length - 1].end < t) stack.pop();
     const l = u.linkOf(t);
     const hs = emlHeaders(u, t);
@@ -157,10 +168,15 @@ function textOf(e) {
   return decodeBytes(bytesOf(e), e.params.charset);
 }
 
+// Content-IDs are unique within a message (an mbox holds many: the same
+// newsletter logo's cid: in each), so they are kept per top-level entity
 function check(m) {
   const find = (kind, char, offset) => m.findings.push({ kind, char, offset });
-  const cids = new Map();
+  const byRoot = new Map();
+  const rootOf = (e) => { let x = e; while (x.parent) x = x.parent; return x; };
+  const cidsOf = (e) => { const r = rootOf(e); if (!byRoot.has(r)) byRoot.set(r, new Map()); return byRoot.get(r); };
   for (const e of m.entities) {
+    const cids = cidsOf(e);
     if (e.cte && !CTE.has(e.cte) && !e.cte.startsWith('x-')) find('unknown-transfer-encoding', e.cte, e.at);
     if (e.kind === 'multipart' && e.cte && !['7bit', '8bit', 'binary'].includes(e.cte)) find('encoded-multipart', `${e.type} declared ${e.cte}`, e.at);
     if (e.kind === 'leaf' && e.cte === 'base64') { const p = base64Problem(e.body); if (p) find('bad-base64', `${e.type}: ${p}`, e.at); }
@@ -170,7 +186,7 @@ function check(m) {
       else cids.set(e.cid, e);
     }
   }
-  for (const r of m.entities.filter((e) => e.type === 'multipart/related')) m.related.push(related(r, cids, find));
+  for (const r of m.entities.filter((e) => e.type === 'multipart/related')) m.related.push(related(r, cidsOf(r), find));
 }
 
 // One multipart/related: the root is the part `start=` names by its

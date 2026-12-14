@@ -56,6 +56,50 @@ tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
 **v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
 After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**.
+After it, mailboxes (#140).
+
+## PR #140 — mbox: mailboxes, each message read as eml · 2026-12-14
+
+- `tokenizeMbox` (`formats/eml.js`, sharing the eml parser): every line
+  starting `From ` separates, as mboxo, mboxrd and Thunderbird read it;
+  each message is `message ~ … ~` from its envelope line, holding the
+  entity the eml mode reads, so an unclosed multipart ends with its
+  message instead of swallowing the next. `.mbox`/`.mbx`, and a file
+  with no known extension whose first line is an envelope (Thunderbird's
+  folders) is sniffed as mbox.
+- Findings: `mbox-text-before-envelope`; `mbox-separator-not-an-envelope`
+  (no sender and asctime date: a body line never escaped as `>From`,
+  which splits its message there) or, when header fields follow,
+  `mbox-envelope-without-date` (Thunderbird wrote a bare `From ` twice
+  in the archive checked); `mbox-content-length-mismatch` (a reader
+  that trusts it cuts the message elsewhere); `mbox-message-id-duplicate`.
+- `formats/mbox.view.js`: `--report` sums up the envelopes — senders,
+  the range of their dates, messages earlier than the one before, and
+  how many Date: headers are more than a day from their envelope (arrival
+  against sending time: sorting by the wrong one put a mail days down a
+  list in a JMAP client) — Message-IDs, `>From` lines, blank lines
+  before envelopes, then the eml summary over every message. tfind's
+  decoded text names its message (`message 2 "Subject" (date)`).
+- Content-IDs are now kept per message: in a mailbox the same newsletter
+  logo's `cid:` is in many mails, and a reference must resolve within
+  its own message. Before this, 1,653 duplicates were reported over the
+  archive below, and references could land on another mail's part.
+- `qpBytes` writes runs between escapes whole into one buffer: it pushed
+  every character's bytes one by one, 3.4 s of a 25 MB mailbox's 4.7 s
+  report.
+- A file past Node's largest string (2^29 − 24 characters) cannot be one
+  tape: tdump and tfind now say so instead of a bare "cannot read".
+- `samples/sample.mbox`: three messages — a `>From` line, a QP
+  multipart/alternative with an encoded Subject, a Date: twelve days
+  before its envelope; `*.mbox` keeps its bytes in Git.
+- Checked: a local mail archive (not in the repo), 50 mbox files up to
+  381 MB, 37,431 messages: all lossless, none throws, at most 8.5 s a
+  file. 9,569 Date: headers are more than a day from their envelope
+  (mail copied in by Thunderbird keeps its copy time there). The three
+  Content-Length mismatches are real (bodies changed in transit after
+  the sender set it). Seven more files, 540–670 MB, are past the string
+  limit and were not read. A 20,000-case mutation fuzz of mbox, MHTML and
+  eml samples run as a mailbox: lossless, no throws.
 
 ## v0.21.0 · 2026-12-14
 

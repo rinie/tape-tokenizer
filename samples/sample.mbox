@@ -1,0 +1,50 @@
+From - Mon Dec 01 09:15:02 2026
+Date: Mon, 1 Dec 2026 10:14:58 +0100
+From: Ann Example <ann@example.org>
+To: Bob Example <bob@example.net>
+Subject: Agenda for Thursday
+Message-ID: <agenda-1@example.org>
+Content-Type: text/plain; charset=utf-8
+
+Hi Bob,
+
+Three points for Thursday:
+>From the budget, the travel line;
+the new schedule; the room.
+
+Ann
+
+From - Tue Dec 02 16:40:11 2026
+Date: Tue, 2 Dec 2026 17:40:07 +0100
+From: Bob Example <bob@example.net>
+To: Ann Example <ann@example.org>
+Subject: =?UTF-8?Q?Re:_Agenda_=E2=80=93_caf=C3=A9_afterwards=3F?=
+Message-ID: <re-agenda-1@example.net>
+In-Reply-To: <agenda-1@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt-2"
+
+--alt-2
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Fine by me. Shall we go to the caf=C3=A9 on the corner afterwards?
+
+--alt-2
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<p>Fine by me. Shall we go to the <b>caf=C3=A9</b> on the corner afterwards?</p>
+
+--alt-2--
+
+From - Sat Dec 13 08:02:45 2026
+Date: Sun, 30 Nov 2026 21:03:00 +0100
+From: Room Desk <rooms@example.com>
+To: Ann Example <ann@example.org>
+Subject: Booking confirmed
+Message-ID: <booking-77@example.com>
+Content-Type: text/plain; charset=us-ascii
+
+Room 2 is yours on Thursday from 10:00 to 12:00.
+

@@ -21,6 +21,8 @@
 *.eml  -text
 *.mht  -text
 *.mhtml -text
+# mailboxes: LF or CRLF, whichever the mail program wrote — kept as written
+*.mbox -text
 
 # zip and the formats built on it are binary: never converted, never diffed as text
 *.zip  binary

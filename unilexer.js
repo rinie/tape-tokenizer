@@ -42,7 +42,7 @@ import { T, KEYWORDS, OPS, OP_LITERAL, OP_CONCAT, SQL_OP_ROLES } from './token-t
 import { HTML_TABLE } from './lexical-scanner.js';   // the HTML rules: ONE source of truth
 import { tokenizeQmd } from './formats/qmd.js';
 import { tokenizeIcs } from './formats/ics.js';
-import { tokenizeEml } from './formats/eml.js';
+import { tokenizeEml, tokenizeMbox, envelopeDate } from './formats/eml.js';
 import { tokenizeZip } from './formats/zip.js';
 import { tokenizeTar } from './formats/tar.js';
 import { tokenizePdf } from './formats/pdf.js';
@@ -1603,10 +1603,10 @@ class UniLexer {
 
 // The document and binary formats live in formats/, one module per format;
 // their tokenize methods are UniLexer methods all the same.
-Object.assign(UniLexer.prototype, { tokenizeQmd, tokenizeIcs, tokenizeEml, tokenizeZip, tokenizeTar, tokenizePdf, tokenizeJpeg, tokenizeTiff, tokenizePng, _image });
+Object.assign(UniLexer.prototype, { tokenizeQmd, tokenizeIcs, tokenizeEml, tokenizeMbox, tokenizeZip, tokenizeTar, tokenizePdf, tokenizeJpeg, tokenizeTiff, tokenizePng, _image });
 
 // ── language dispatch (shared by tdump / tfind / tfreq) ─────────────────────
-const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'zip', 'tar', 'pdf', 'jpeg', 'tiff', 'png'];
+const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'mbox', 'zip', 'tar', 'pdf', 'jpeg', 'tiff', 'png'];
 const EXT_LANG = {
   '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js',
   '.xml': 'xml', '.svg': 'xml',
@@ -1619,6 +1619,7 @@ const EXT_LANG = {
   '.qmd': 'qmd',
   '.ics': 'ics', '.vcf': 'ics',
   '.eml': 'eml', '.mht': 'eml', '.mhtml': 'eml',
+  '.mbox': 'mbox', '.mbx': 'mbox',
   '.zip': 'zip', '.jar': 'zip', '.docx': 'zip', '.xlsx': 'zip', '.pptx': 'zip',
   '.odt': 'zip', '.ods': 'zip', '.odp': 'zip', '.epub': 'zip',
   '.tar': 'tar',
@@ -1654,6 +1655,7 @@ function tokenizeAs(src, lang) {
     case 'qmd':   return u.tokenizeQmd(src);
     case 'ics':   return u.tokenizeIcs(src);
     case 'eml':   return u.tokenizeEml(src);
+    case 'mbox':  return u.tokenizeMbox(src);
     case 'zip':   return u.tokenizeZip(src);
     case 'tar':   return u.tokenizeTar(src);
     case 'pdf':   return u.tokenizePdf(src);
@@ -1664,4 +1666,4 @@ function tokenizeAs(src, lang) {
   }
 }
 
-export { UniLexer, KLASS, KLASS_NAME, TAG_CLASS, INTERNED, LANGS, EXT_LANG, langOfPath, tokenizeAs, sourceEncoding };
+export { UniLexer, KLASS, KLASS_NAME, TAG_CLASS, INTERNED, LANGS, EXT_LANG, langOfPath, tokenizeAs, sourceEncoding, envelopeDate };

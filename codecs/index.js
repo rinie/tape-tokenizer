@@ -6,7 +6,7 @@
 // their findings are offsets into those.
 
 import { readFileSync } from 'node:fs';
-import { langOfPath, sourceEncoding } from '../unilexer.js';
+import { langOfPath, sourceEncoding, envelopeDate } from '../unilexer.js';
 import { isGzip, gunzip, gzipSummary } from './gzip.js';
 import { isZstd, unzstd, zstdSummary } from './zstd.js';
 
@@ -29,6 +29,8 @@ function langOfFile(path) {
 
 // decompressed bytes that are a tar archive (ustar or GNU magic)
 const looksTar = (b) => b.length >= 512 && b.toString('latin1', 257, 262) === 'ustar';
+// an mbox (Thunderbird's folders have no extension): an envelope first line
+const looksMbox = (b) => { const s = b.toString('latin1', 0, 200); return s.startsWith('From ') && !!envelopeDate(s.split(/\r?\n/)[0]); };
 
 // Unwrap raw bytes if a codec recognises them: what its decoder returned
 // (with .codec its name), or null for plain bytes.
@@ -39,13 +41,17 @@ function decode(raw) {
 
 // Read a file (or '-' for stdin) for tokenizing. Returns { src, lang, codec }:
 // src as the format reads it (latin1 for binary formats, else UTF-8), lang
-// from `lang` if given, else the (inner) file name, else sniffed, else
+// from `lang` if given, else the (inner) file name, else sniffed (tar,
+// mbox), else
 // `fallback`; codec is null for a plain file, else what its decoder returned.
+const MAX_STRING = 0x1fffffe8;
 function readSource(path, lang = null, fallback = 'js') {
   const raw = readFileSync(path === '-' ? 0 : path);
   const codec = decode(raw);
   const bytes = codec ? codec.bytes : raw;
-  if (!lang) lang = (path === '-' ? null : langOfFile(path)) ?? (codec && looksTar(bytes) ? 'tar' : fallback);
+  if (!lang) lang = (path === '-' ? null : langOfFile(path)) ?? (codec && looksTar(bytes) ? 'tar' : looksMbox(bytes) ? 'mbox' : fallback);
+  // the tape holds the whole source as one string: Node's limit is 2^29 - 24
+  if (bytes.length > MAX_STRING) throw Object.assign(new Error(`${bytes.length} bytes: past the largest string Node holds (${MAX_STRING} characters)`), { tooLarge: true });
   return { src: bytes.toString(sourceEncoding(lang)), lang, codec };
 }
 
