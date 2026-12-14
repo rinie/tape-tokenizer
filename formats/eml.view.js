@@ -55,60 +55,82 @@ function line({ u }, t, s) {
 // or base64 — not a resource of a multipart/related), each
 // multipart/related's root, resources and references, line ends; findings
 // from eml.parts.js (bad base64 or quoted-printable, duplicate Content-IDs,
-// references that resolve to nothing, resources nothing refers to)
-function report(u, lang, src) {
+// references that resolve to nothing, resources nothing refers to).
+// collect() adds one tape to the totals (an mbox read in windows is many
+// tapes) and returns that tape's findings; lines() writes the totals.
+const SHOW_RELATED = 5;
+const SHOW_ATTACHMENTS = 50;
+const emlTotals = () => ({ headers: 0, types: new Map(), ctes: new Map(), attachments: [], moreAttachments: 0, nest: 0, related: 0, relatedLines: [], refs: { found: 0, missing: 0, external: 0 }, unused: 0, crlf: 0, lf: 0 });
+const add = (map, k) => map.set(k, (map.get(k) || 0) + 1);
+function collect(u, src, acc) {
   const m = model(u);
-  const types = new Map();
-  const ctes = new Map();
-  const attachments = [];
-  let headers = 0;
-  for (let t = 0; t < u.length; t++) if (u.classOf(t) === KLASS.TAG && u.tagOf(t) === 0x7B && u.classOf(t + 1) === KLASS.PUNCT && u.lexemeOf(t + 1) === ':') headers++;
+  for (let t = 0; t < u.length; t++) if (u.classOf(t) === KLASS.TAG && u.tagOf(t) === 0x7B && u.classOf(t + 1) === KLASS.PUNCT && u.lexemeOf(t + 1) === ':') acc.headers++;
   const inRelated = (e) => { for (let p = e.parent; p; p = p.parent) if (p.type === 'multipart/related') return true; return false; };
-  let nest = 0;
   for (const e of m.entities) {
     let d = 0;
     for (let p = e; p; p = p.parent) if (p.kind === 'multipart') d++;
-    nest = Math.max(nest, d);
+    acc.nest = Math.max(acc.nest, d);
     if (e.kind !== 'leaf') continue;
-    types.set(e.type, (types.get(e.type) || 0) + 1);
-    if (e.cte) ctes.set(e.cte, (ctes.get(e.cte) || 0) + 1);
+    add(acc.types, e.type);
+    if (e.cte) add(acc.ctes, e.cte);
     if (inRelated(e)) continue;
     const body = emlBody(u, e.t, u.linkOf(e.t), true);
-    if (/^[^\s:]+ "/.test(body) || /: base64, \d+ bytes$/.test(body)) attachments.push(body);
+    if (/^[^\s:]+ "/.test(body) || /: base64, \d+ bytes$/.test(body)) {
+      if (acc.attachments.length < SHOW_ATTACHMENTS) acc.attachments.push(body);
+      else acc.moreAttachments++;
+    }
   }
-  const relatedLines = m.related.flatMap(({ root, parts, refs, unused }) => {
+  for (const { root, parts, refs, unused } of m.related) {
+    acc.related++;
+    for (const k of Object.keys(acc.refs)) acc.refs[k] += refs[k];
+    acc.unused += unused.length;
+    if (acc.related > SHOW_RELATED) continue;
     const res = new Map();
-    for (const p of parts) if (p !== root) res.set(p.type, (res.get(p.type) || 0) + 1);
+    for (const p of parts) if (p !== root) add(res, p.type);
     const start = root ? `${root.type}${root.loc ? ` ${JSON.stringify(short(root.loc, 60))}` : ''}` : 'none';
-    return [
+    acc.relatedLines.push(
       `    root: ${start}`,
       `    resources: ${parts.length - (root ? 1 : 0)}${res.size ? ` (${[...res].map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}`,
       `    references: ${refs.found} found, ${refs.missing} missing, ${refs.external} external; unreferenced: ${unused.length}`,
-    ];
-  });
+    );
+  }
   const crlf = (src.match(/\r\n/g) || []).length;
-  const lf = (src.match(/\n/g) || []).length - crlf;
-  return {
-    findings: m.findings,
-    lines: [
-      'eml:',
-      `  header fields: ${headers}`,
-      `  bodies: ${[...types].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`,
-      `  multipart nesting: ${nest}`,
-      `  transfer encodings: ${[...ctes].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`,
-      `  attachments:${attachments.length ? '' : ' none'}`,
-      ...attachments.map((a) => `    ${a}`),
-      ...(m.related.length ? [`  multipart/related: ${m.related.length}`, ...relatedLines] : []),
-      `  line ends: CRLF ${crlf}, LF ${lf}`,
-    ],
-  };
+  acc.crlf += crlf;
+  acc.lf += (src.match(/\n/g) || []).length - crlf;
+  return m.findings;
+}
+function lines(acc) {
+  const list = (map) => [...map].map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
+  // a few multipart/related one by one; a mailbox's many as totals
+  const related = !acc.related ? [] : acc.related <= SHOW_RELATED ? [`  multipart/related: ${acc.related}`, ...acc.relatedLines]
+    : [`  multipart/related: ${acc.related}; references: ${acc.refs.found} found, ${acc.refs.missing} missing, ${acc.refs.external} external; unreferenced: ${acc.unused}`];
+  return [
+    'eml:',
+    `  header fields: ${acc.headers}`,
+    `  bodies: ${list(acc.types)}`,
+    `  multipart nesting: ${acc.nest}`,
+    `  transfer encodings: ${list(acc.ctes)}`,
+    `  attachments:${acc.attachments.length ? '' : ' none'}`,
+    ...acc.attachments.map((a) => `    ${a}`),
+    ...(acc.moreAttachments ? [`    … and ${acc.moreAttachments} more`] : []),
+    ...related,
+    `  line ends: CRLF ${acc.crlf}, LF ${acc.lf}`,
+  ];
+}
+function report(u, lang, src) {
+  const acc = emlTotals();
+  const findings = collect(u, src, acc);
+  return { findings, lines: lines(acc) };
 }
 
 // For tfind: the text a reader sees where the source has it encoded — a
 // quoted-printable or base64 text body, decoded in its charset; HTML read
 // on a tape of its own for its text (not inside script or style), plain
 // text by paragraph. An unencoded body is searched on the tape itself.
-function inner(u, src, outer = () => []) {
+// (innerWith: the same, each crumb ending in what outer(entity) adds — an
+// mbox names the message)
+function inner(u) { return innerWith(u, () => []); }
+function innerWith(u, outer) {
   const out = [];
   const m = model(u);
   m.entities.forEach((e) => {
@@ -144,4 +166,4 @@ function inner(u, src, outer = () => []) {
 const ancestry = (e) => { const a = []; for (let p = e.parent; p; p = p.parent) a.push(p.type); return a; };
 
 const view = { line, report, inner };
-export { view, decodeWords, line, report, inner, emlHeader };
+export { view, decodeWords, line, report, inner, innerWith, emlHeader, emlTotals, collect, lines };

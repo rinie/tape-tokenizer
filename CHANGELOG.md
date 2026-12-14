@@ -56,7 +56,36 @@ tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
 **v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
 After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**.
-After it, mailboxes (#140).
+After it, mailboxes (#140), and mailboxes past 512 MiB read in
+windows (#141).
+
+## PR #141 — mbox: past 512 MiB, read in windows · 2026-12-14
+
+- A tape holds its source as one string, and Node's strings stop at
+  2^29 − 24 characters. An mbox is a run of independent messages, so a
+  larger one is now read in windows (`openSource`/`windowsOf` in
+  `codecs/index.js`): about 256 MiB each, cut just before a line that
+  starts `From `, each its own tape and lossless on its own. The file is
+  read window by window through a descriptor (a gzipped mbox from its
+  unwrapped buffer), so memory is one window's, not the file's.
+  `--window <MB>` (`-w`) asks for windows of another size, on any mbox.
+- `tdump --report` adds the windows up: eml and mbox reports are now
+  `collect` (one tape into the totals, returning its findings) and
+  `lines` (the totals). Findings get their line in the file; a
+  Message-ID first seen in an earlier window is still a duplicate ("first
+  on line N"). The outline and the dump go window by window under a
+  `── window k: bytes a–b of n, from line L ──` line; tfind searches
+  each window and numbers messages through the file.
+- A mailbox's many `multipart/related` are summed on one line (root,
+  resource and reference lines for five or fewer), and attachments are
+  listed up to 50, then counted.
+- A zip or a pdf points back and forth by offset and cannot be cut like
+  this; past 512 MiB they keep the clear refusal from #140.
+- Checked locally on the seven mailboxes #140 could not read (540–670 MB,
+  12,065 messages): each in 3 windows, lossless, about 10 s, Node's
+  default memory; findings spot-checked to land on the right line. A
+  275 MB mailbox read whole and in 64 MiB windows (5) gives the same
+  report, finding for finding.
 
 ## PR #140 — mbox: mailboxes, each message read as eml · 2026-12-14
 

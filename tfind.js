@@ -26,7 +26,7 @@
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { KLASS, LANGS, tokenizeAs as tokenize, sourceEncoding } from './unilexer.js';
-import { readSource, codecLines } from './codecs/index.js';
+import { openSource, codecLines } from './codecs/index.js';
 import { outlineView, VIEWS } from './tdump.js';
 import { bytesLabel } from './bytes.js';
 
@@ -47,6 +47,9 @@ OPTIONS
                       nearest one (n >= 0, default 0) — raise it when the
                       nearest label is too narrow (e.g. zoom out from one
                       field to the example/request it belongs to).
+  -w, --window <MB>   Search an mbox in windows of about this many MiB
+                      (one past 512 MiB always is: 256 MiB), the hits of
+                      each under a line naming its bytes and first line.
   -h, --help          Show this help and exit.
   -V, --version       Print version and exit.
 
@@ -158,6 +161,7 @@ function main() {
         lang:          { type: 'string',  short: 'l' },
         context:       { type: 'boolean', short: 'c' },
         up:            { type: 'string',  short: 'u' },
+        window:        { type: 'string',  short: 'w' },
         help:          { type: 'boolean', short: 'h' },
         version:       { type: 'boolean', short: 'V' },
       },
@@ -177,33 +181,56 @@ function main() {
 
   let lang = values.lang;
   if (lang && !LANGS.includes(lang)) fail(`unknown --lang '${lang}' (expected ${LANGS.join(' | ')})`);
-  let src;
-  let codec;
-  try { ({ src, lang, codec } = readSource(filePath, lang)); } catch (e) { fail(`cannot read '${filePath}'${e.tooLarge ? `: ${e.message}` : ''}`); }
+  let window = 0;
+  if (values.window !== undefined) {
+    const mb = Number(values.window);
+    if (!(mb > 0)) fail(`invalid --window '${values.window}' (expected megabytes > 0)`);
+    window = Math.max(1, Math.round(mb * 1024 * 1024));
+  }
+  let source;
+  try { source = openSource(filePath, lang, 'js', { window }); } catch (e) { fail(`cannot read '${filePath}'${e.tooLarge ? `: ${e.message}` : ''}`); }
+  lang = source.lang;
+  if (window && !source.windows) fail('--window only applies to an mbox');
+  const cmp = values['ignore-case'] ? (s) => s.toLowerCase() : (s) => s;
+  const target = cmp(needle);
 
+  // an mbox read in windows: each searched as a tape of its own, its hits
+  // under a line that says where the window is in the file
+  let count = 0;
+  const out = [];
+  const ctx = {};                                               // carried from window to window
+  try {
+    for (const w of source.windows ? source.windows() : [{ src: source.src }]) {
+      const r = search(w.src, lang, values, cmp, target, up, ctx);
+      if (!r.count) continue;
+      count += r.count;
+      if (source.windows) out.push('', `── window ${w.index + 1}: bytes ${w.start}–${w.end} of ${source.size}, from line ${w.line} ──`);
+      out.push(...r.lines);
+    }
+  } catch (e) { if (e.tooLarge) fail(e.message); throw e; }
+  if (!count) {
+    process.stdout.write(`no matches for ${JSON.stringify(needle)}\n`);
+    process.exit(1);
+  }
+  process.stdout.write([...codecLines(source.codec), `${count} match(es) for ${JSON.stringify(needle)}`, ...out].join('\n') + '\n');
+}
+
+// the hits on one tape: { count, lines }
+function search(src, lang, values, cmp, target, up, ctx) {
   const u = tokenize(src, lang);
   const binary = sourceEncoding(lang) === 'latin1';
   const view = VIEWS[lang];
   const viewCtx = view?.line ? { u, lang, view, ...(view.init ? view.init(u, lang) : {}) } : null;
   const n = u.length;
-  const cmp = values['ignore-case'] ? (s) => s.toLowerCase() : (s) => s;
-  const target = cmp(needle);
 
   const matches = [];
   for (let t = 0; t < n; t++) if (cmp(u.lexemeOf(t)).includes(target)) matches.push(t);
   // tapes of their own inside the file (a pdf's object streams, the text its
   // pages show): their units, matched by text
   const innerHits = [];
-  for (const inner of view?.inner ? view.inner(u, src) : []) for (const unit of inner.units) if (cmp(unit.text).includes(target)) innerHits.push({ inner, unit });
-
-  if (!matches.length && !innerHits.length) {
-    process.stdout.write(`no matches for ${JSON.stringify(needle)}\n`);
-    process.exit(1);
-  }
+  for (const inner of view?.inner ? view.inner(u, src, ctx) : []) for (const unit of inner.units) if (cmp(unit.text).includes(target)) innerHits.push({ inner, unit });
 
   const out = [];
-  out.push(...codecLines(codec));
-  out.push(`${matches.length + innerHits.length} match(es) for ${JSON.stringify(needle)}`);
   for (const { inner, unit } of innerHits) {
     out.push('', `── ${inner.label}: ${unit.label} ──`);
     out.push(`breadcrumb (innermost first): ${unit.crumb}`);
@@ -253,7 +280,7 @@ function main() {
     // a binary format: its outline lines for the unit, not raw bytes
     out.push(binary ? outlineView(src, lang, 99, { clike: true, range: [unit.open, unit.close] }) : src.slice(startOff, endOff));
   }
-  process.stdout.write(out.join('\n') + '\n');
+  return { count: matches.length + innerHits.length, lines: out };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
