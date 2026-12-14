@@ -55,7 +55,18 @@ After it, zstd in the same layer (#129), PDF object streams (#130), and
 tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
 **v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
-After it, MHTML and MIME bodies read as a reader does (#138).
+After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**.
+
+## v0.21.0 · 2026-12-14
+
+One step after v0.20.0 (#138): **MHTML** and MIME bodies read as a
+reader does. Encoded bodies are decoded and checked (base64,
+quoted-printable, unknown encodings, duplicate Content-IDs), and a
+multipart/related resolves its root, resources and every reference by
+`cid:` or Content-Location, honouring Content-Base and `<base href>`.
+`--report` summarises it, and `tfind` searches the decoded HTML and
+plain text. Eight Chrome-saved pages give no findings; 6,742 archived
+messages stay lossless with no throws.
 
 ## PR #138 — eml: MHTML, and MIME bodies read as a reader does · 2026-12-14
 
