@@ -9,7 +9,7 @@
 
 import { TAG_IMPLIED, KLASS, TAG_CLASS_XML } from '../tape-defs.js';
 import { T } from '../token-tags.js';
-import { unsafePath, utf8ok } from '../bytes.js';
+import { unsafePath, utf8ok, extentEmitter, GAP } from '../bytes.js';
 
 // ── tar mode — a binary format ────────────────────────────────────────────
 // The source is the file read as latin1 (one char per byte, offsets are
@@ -48,6 +48,11 @@ import { unsafePath, utf8ok } from '../bytes.js';
 // dot, an empty name with a prefix, pax mode and ACL records, a base-256
 // mode; and, from a dry-run extraction (treeFindings), where two
 // extractors would write different trees.
+//
+// A tar past 512 MiB comes as a ByteSource (codecs/bytesource.js), read by
+// range: each member's data stays in the file as an extent, and so do a
+// damaged run, record padding or trailing bytes past 1 MiB. The headers are
+// read where the sizes say they are.
 const TAR_KIND = {
   0: 'file', '\0': 'file', 7: 'file', 1: 'hardlink', 2: 'symlink', 3: 'chardev', 4: 'blockdev', 5: 'dir', 6: 'fifo',
   x: 'pax', g: 'pax-global', L: 'longname', K: 'longlink',
@@ -108,10 +113,21 @@ function treeFindings(members, found) {
   }
 }
 
+// the first byte at or after q that is not NUL (the length when none),
+// read a block of the source at a time
+function firstNonZero(src, q) {
+  for (let p = q; p < src.length; p += 65536) {
+    const i = src.slice(p, Math.min(src.length, p + 65536)).search(/[^\0]/);
+    if (i >= 0) return p + i;
+  }
+  return src.length;
+}
+
 export function tokenizeTar(src) {
-  const tp = this._tape();
-  const { emit, link } = tp;
   const len = src.length;
+  const tp = this._tape(len > 0xFFFFFFFF);
+  const { emit, link } = tp;
+  const { sparse, extents, bytes } = extentEmitter(src, emit);
   const found = [];
   const b8 = (p) => (p < len ? src.charCodeAt(p) : 0);
   const nulAt = (p, w) => { const i = src.slice(p, p + w).indexOf('\0'); return i < 0 ? w : i; };
@@ -200,7 +216,7 @@ export function tokenizeTar(src) {
     for (let r = d; r < e;) {
       const m = /^([1-9][0-9]{0,15}) /.exec(src.slice(r, Math.min(e, r + 18)));
       const n = m ? Number(m[1]) : 0;
-      if (!m || r + n > e || n <= m[0].length || src[r + n - 1] !== '\n') {
+      if (!m || r + n > e || n <= m[0].length || src.charAt(r + n - 1) !== '\n') {
         found.push({ kind: 'bad-pax-record', char: JSON.stringify(src.slice(r, Math.min(e, r + 24))), offset: r });
         emit(0x54, KLASS.TEXT, src.slice(r, e), r, depth);
         break;
@@ -223,7 +239,7 @@ export function tokenizeTar(src) {
   };
 
   const member = (p) => {
-    const type = src[p + 156];
+    const type = src.charAt(p + 156);
     const kind = TAR_KIND[type] ?? 'member';
     const fam = family(p);
     const ext = type === 'x' || type === 'g' || type === 'L' || type === 'K';
@@ -321,13 +337,16 @@ export function tokenizeTar(src) {
     let pe = d + Math.ceil(size / 512) * 512;
     if (e > len) { found.push({ kind: 'data-cut-off', char: h.name, offset: p }); e = len; pe = len; }
     else if (pe > len) { found.push({ kind: 'padding-cut-off', offset: e }); pe = len; }
-    if (type === 'x' || type === 'g') h.records = paxRecords(d, e);
+    if (sparse && e - d > GAP) {                               // read by range: data, not read —
+      bytes(0x54, KLASS.TEXT, d, e, depth, true);              // an extension header that size
+      if (ext) { h.records = []; found.push({ kind: 'extension-not-read', char: `${kind}: ${e - d} bytes`, offset: p }); }   // is left unapplied
+    } else if (type === 'x' || type === 'g') h.records = paxRecords(d, e);
     else if ((type === 'L' || type === 'K' || type === 'N') && e > d) {
       const n = nulAt(d, e - d);
       if (n) emit(T.STRING, KLASS.STRING, src.slice(d, d + n), d, depth);
       if (e > d + n) emit(0x2B, KLASS.PUNCT, src.slice(d + n, e), d + n, depth);
       h.value = src.slice(d, d + n);
-    } else if (e > d) emit(0x54, KLASS.TEXT, src.slice(d, e), d, depth);
+    } else if (e > d) bytes(0x54, KLASS.TEXT, d, e, depth, true);
     if (pe > e) {
       emit(0x2B, KLASS.PUNCT, src.slice(e, pe), e, depth);
       if (!/^\0*$/.test(src.slice(e, pe))) found.push({ kind: 'padding-not-zero', offset: e });
@@ -366,7 +385,7 @@ export function tokenizeTar(src) {
       while (q + 512 <= len && !zeroBlock(q) && checksum(q) === 'bad') q += 512;
       if (q + 512 > len) q = len;
       found.push({ kind: 'bad-checksum', char: `${q - p} bytes skipped`, offset: p });
-      emit(0x54, KLASS.TEXT, src.slice(p, q), p, depth);
+      bytes(0x54, KLASS.TEXT, p, q, depth);
       p = q;
       continue;
     }
@@ -381,14 +400,14 @@ export function tokenizeTar(src) {
   if (end >= 0) {
     link(top, emit(0x7D, KLASS.TAG, 'tar', end, depth));       // the two zero blocks
     const q = end + 1024;
-    const nz = src.slice(q).search(/[^\0]/);
-    const r = nz < 0 ? len : q + nz;
-    if (r > q) emit(0x2B, KLASS.PUNCT, src.slice(q, r), q, depth);   // record padding
+    const r = firstNonZero(src, q);
+    if (r > q) bytes(0x2B, KLASS.PUNCT, q, r, depth);            // record padding
     padding = r - q;
-    if (r < len) { found.push({ kind: 'trailing-bytes', char: `${len - r} bytes`, offset: r }); emit(0x54, KLASS.TEXT, src.slice(r, len), r, depth); }
+    if (r < len) { found.push({ kind: 'trailing-bytes', char: `${len - r} bytes`, offset: r }); bytes(0x54, KLASS.TEXT, r, len, depth); }
   } else found.push({ kind: 'no-end-marker', offset: len });
 
   const res = tp.finish(this, src, TAG_CLASS_XML, true);
+  if (sparse) res.setExtents(extents);
   const balance = res.repairMap;
   res.repairMap = () => [...balance(), ...found].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   res.tar = { headers, families, end, padding };

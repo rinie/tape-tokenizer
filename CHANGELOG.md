@@ -57,7 +57,31 @@ page tree (#133) and the text PDF pages show, searchable (#134), cut as
 **v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
 After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**.
 After it, mailboxes (#140), mailboxes past 512 MiB read in
-windows (#141), and zips past 512 MiB read by range (#142).
+windows (#141), zips past 512 MiB read by range (#142), and tars
+past 512 MiB read by range (#143).
+
+## PR #143 — tar: past 512 MiB, read by range · 2026-12-15
+
+- A tar's headers say how far it is to the next one, so a tar past the
+  string limit is read the way #142 reads a zip: `openSource` hands the
+  tokenizer a `ByteSource`, each header is read where the sizes before
+  it put it, and each member's data goes on the tape as an extent — as do
+  a damaged run skipped to the next header, record padding and trailing
+  bytes, past 1 MiB. The end's padding is scanned a block at a time.
+- A pax or GNU long-name header past 1 MiB is left in the file too, and
+  reported (`extension-not-read`): its records are not applied.
+- The helper that emits a run of bytes as text or as an extent is shared
+  (`extentEmitter` in `bytes.js`), used by zip and tar; a ByteSource
+  has `charAt`.
+- A compressed tar (`.tar.gz`, `.tar.zst`) is unwrapped in memory as
+  before, then read by range when the result is past 512 MiB.
+- Tests: every tar the tar tests build, and 300 fuzzed ones, give the
+  same tape, outline and report read by range as read whole; the sample
+  tar, tar.gz and tar.zst opened by range; a 5 GiB tar that is never
+  written reads with its offsets past 4 GiB.
+- Checked locally on a 639 MB pax tar written by Windows' bsdtar (5,008
+  members, 3 of 200 MiB): report in 0.4 s, outline 0.5 s, lossless; the
+  same gzipped (629 MB → 639 MB) in 12 s, most of it the unwrapping.
 
 ## PR #142 — zip: past 512 MiB, read by range · 2026-12-15
 

@@ -242,10 +242,10 @@ OPTIONS
                    outline and the dump go window by window, under a
                    line naming its bytes and first line; the report adds
                    the windows up, findings on their line in the file.
-                   A zip past 512 MiB is read by range instead: headers
-                   and directory from the file, each entry's data left
-                   there as its byte range (streamed for --report's
-                   CRC checks).
+                   A zip or tar past 512 MiB is read by range instead:
+                   headers (and a zip's directory) from the file, each
+                   member's data left there as its byte range (a zip's
+                   streamed for --report's CRC checks).
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 

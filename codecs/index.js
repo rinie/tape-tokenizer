@@ -75,16 +75,19 @@ function codecLines(codec) {
 // larger one is read in windows that start at an envelope line: each its
 // own tape, lossless on its own. (A zip or a pdf points back and forth by
 // offset and cannot be cut like that — but it says where everything is, so
-// a larger one is read by range instead: codecs/bytesource.js.)
+// a larger one is read by range instead: codecs/bytesource.js. So is a tar,
+// whose headers say how far it is to the next one.)
 const WINDOW = 256 * 1024 * 1024;
 
 // How to read a file: { src, lang, codec } as readSource gives it, or, for
 // an mbox past the string limit (or any mbox when `window` bytes are
 // asked for), { windows, lang, codec, size } where windows() yields
 // { src, index, start, end, line } — bytes [start, end) of the (inner)
-// file, line the 1-based line it starts on. A zip past the string limit
-// (or any zip when `byRange` is asked for) is { src, lang, codec } with src
-// a ByteSource: read by range, its entries' data left in the file.
+// file, line the 1-based line it starts on. A zip or tar past the string
+// limit (or any when `byRange` is asked for) is { src, lang, codec } with
+// src a ByteSource: read by range, its members' data left in the file. (A
+// compressed one is unwrapped in memory first, then read by range.)
+const BY_RANGE = new Set(['zip', 'tar']);
 function openSource(path, lang = null, fallback = 'js', { window = 0, byRange = false } = {}) {
   if (path === '-') return readSource(path, lang, fallback);
   const fd = openSync(path, 'r');
@@ -101,11 +104,11 @@ function openSource(path, lang = null, fallback = 'js', { window = 0, byRange = 
         const b = codec.bytes;
         return { lang: l, codec, size: b.length, windows: () => windowsOf((pos, len) => b.subarray(pos, pos + len), b.length, window || WINDOW) };
       }
-      if (l === 'zip' && (byRange || codec.bytes.length > MAX_STRING)) return { src: bufferSource(codec.bytes), lang: l, codec };
+      if (BY_RANGE.has(l) && (byRange || codec.bytes.length > MAX_STRING)) return { src: bufferSource(codec.bytes), lang: l, codec };
       return readSource(path, lang, fallback);
     }
     const l = lang ?? langOfFile(path) ?? (looksMbox(peek) ? 'mbox' : null);
-    if (l === 'zip' && (byRange || size > MAX_STRING)) return { src: fileSource(path), lang: l, codec: null };
+    if (BY_RANGE.has(l) && (byRange || size > MAX_STRING)) return { src: fileSource(path), lang: l, codec: null };
     if (l === 'mbox' && (window || size > MAX_STRING)) {
       return {
         lang: l, codec: null, size,

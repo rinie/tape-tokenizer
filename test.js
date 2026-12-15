@@ -13,7 +13,7 @@ import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
 import { crc32 } from './bytes.js';
 import { gunzip } from './codecs/gzip.js';
 import { unzstd } from './codecs/zstd.js';
-import { langOfFile, windowsOf, openSource } from './codecs/index.js';
+import { langOfFile, windowsOf, openSource, readSource } from './codecs/index.js';
 import { ByteSource, bufferSource } from './codecs/bytesource.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
@@ -1175,24 +1175,27 @@ test('zip: lossless on seeded random cuts, flips and inserted signatures', () =>
 
 // a zip read by range (codecs/bytesource.js) is the same tape, its entries'
 // data extents: every zip the tests above built, and 300 of the fuzzed ones
+// buf read whole and read by range: the same tape (an extent's bytes the
+// text's), findings, outline and report
+async function sameByRange(buf, lang) {
+  const s = buf.toString('latin1');
+  const src = bufferSource(buf);
+  const a = tokenizeAs(s, lang);
+  const b = tokenizeAs(src, lang);
+  const hex = buf.toString('hex');
+  assert.equal(b.length, a.length, hex);
+  for (let t = 0; t < a.length; t++) {
+    assert.ok(a.tagOf(t) === b.tagOf(t) && a.offsetOf(t) === b.offsetOf(t) && a.linkOf(t) === b.linkOf(t) && a.depthOf(t) === b.depthOf(t), `token ${t}: ${hex}`);
+    assert.equal(b.extentOf(t) ? b.rawOf(t) : b.lexemeOf(t), a.lexemeOf(t), `token ${t}: ${hex}`);
+  }
+  assert.ok(b.lossless(), hex);
+  assert.deepEqual(b.repairMap(), a.repairMap(), hex);
+  assert.equal(outlineView(src, lang, 99, { clike: true }), outlineView(s, lang, 99, { clike: true }), hex);
+  assert.equal(await reportView(src, lang), reportView(s, lang), hex);
+}
 testAsync('zip read by range: the same tape, report and outline as read whole', async () => {
   zipCases.push(readFileSync('samples/sample.zip'));
-  for (const buf of zipCases) {
-    const s = buf.toString('latin1');
-    const src = bufferSource(buf);
-    const a = new UniLexer().tokenizeZip(s);
-    const b = new UniLexer().tokenizeZip(src);
-    const hex = buf.toString('hex');
-    assert.equal(b.length, a.length, hex);
-    for (let t = 0; t < a.length; t++) {
-      assert.ok(a.tagOf(t) === b.tagOf(t) && a.offsetOf(t) === b.offsetOf(t) && a.linkOf(t) === b.linkOf(t) && a.depthOf(t) === b.depthOf(t), `token ${t}: ${hex}`);
-      assert.equal(b.extentOf(t) ? b.rawOf(t) : b.lexemeOf(t), a.lexemeOf(t), `token ${t}: ${hex}`);
-    }
-    assert.ok(b.lossless(), hex);
-    assert.deepEqual(b.repairMap(), a.repairMap(), hex);
-    assert.equal(outlineView(src, 'zip', 99, { clike: true }), outlineView(s, 'zip', 99, { clike: true }), hex);
-    assert.equal(await reportView(src, 'zip'), reportView(s, 'zip'), hex);
-  }
+  for (const buf of zipCases) await sameByRange(buf, 'zip');
   // the extents in a dump, and a run of unaccounted bytes past 1 MiB left in the file too
   const z = makeZip([{ name: 'a.txt', data: 'alpha'.repeat(50) }]);
   const stub = Buffer.concat([Buffer.alloc(1100000, 0x41), z]);
@@ -1463,7 +1466,9 @@ const paxMember = (recs, type = 'x') => tarMember({ name: 'PaxHeader', type }, r
   return n + body;
 }).join(''));
 const TAR_END = Buffer.alloc(1024);
+const tarCases = [];                                       // read again by range, below
 const tarKinds = (buf) => {
+  tarCases.push(buf);
   const s = buf.toString('latin1');
   assert.equal(tokenizeAs(s, 'tar').reconstruct(), s, 'lossless');
   return reportView(s, 'tar').split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]);
@@ -1597,7 +1602,56 @@ test('tar: lossless on seeded random cuts, flips and copied blocks', () => {
     assert.equal(tokenizeAs(s, 'tar').reconstruct(), s, b.toString('hex'));
     reportView(s, 'tar');
     outlineView(s, 'tar', 99, { clike: true });
+    if (n % 5 === 0) tarCases.push(b);
   }
+});
+
+// a tar read by range: every tar the tests above built, and 300 fuzzed ones
+testAsync('tar read by range: the same tape, report and outline as read whole', async () => {
+  tarCases.push(readFileSync('samples/sample.tar'));
+  for (const buf of tarCases) await sameByRange(buf, 'tar');
+  // the data left in the file; trailing bytes past 1 MiB too; a pax header
+  // past 1 MiB is not read, and says so
+  const a = tarMember({ name: 'a.txt' }, 'alpha\n');
+  const big = Buffer.concat([a, TAR_END, Buffer.alloc(1100000, 0x41)]);
+  const u = tokenizeAs(bufferSource(big), 'tar');
+  assert.deepEqual([...Array(u.length).keys()].map((t) => u.extentOf(t)).filter(Boolean), [[512, 518], [2048, 2048 + 1100000]]);
+  assert.ok(u.lossless());
+  assert.match(outlineView(bufferSource(big), 'tar', 99), /^ {2}file "a.txt": 6 bytes, 0644, [^\n]*\n} tar\n<1100000 bytes>$/m);
+  assert.equal(reportView(bufferSource(big), 'tar'), reportView(big.toString('latin1'), 'tar'));
+  const pax = Buffer.concat([paxMember([['comment', 'x'.repeat(1100000)]]), a, TAR_END]);
+  const kinds = reportView(bufferSource(pax), 'tar').split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]);
+  assert.deepEqual(kinds, ['extension-not-read']);
+  assert.ok(tokenizeAs(bufferSource(pax), 'tar').lossless());
+  // openSource reads a tar by range when asked (or past 512 MiB), a compressed one after unwrapping it
+  for (const f of ['samples/sample.tar', 'samples/sample.tar.gz', 'samples/sample.tar.zst']) {
+    const o = openSource(f, null, 'js', { byRange: true });
+    assert.equal(typeof o.src, 'object', f);
+    assert.equal(o.lang, 'tar', f);
+    assert.equal(reportView(o.src, 'tar'), reportView(readSource(f).src, 'tar'), f);
+    o.src.close?.();
+  }
+});
+
+// past 4 GiB: a 5 GiB member, then one more, on a file that is all zeros
+// but where its headers are (never written to disk)
+test('tar read by range: past 4 GiB', () => {
+  const big = 5 * 2 ** 30;
+  const second = 512 + big;
+  const tail = Buffer.concat([tarMember({ name: 'small.txt' }, 'hello'), TAR_END]);
+  const parts = [[0, tarHeader({ name: 'big.bin', size: big })], [second, tail]];
+  const size = second + tail.length;
+  const read = (pos, len) => {
+    const b = Buffer.alloc(Math.max(0, Math.min(len, size - pos)));
+    for (const [at, p] of parts) if (at < pos + b.length && at + p.length > pos) p.copy(b, Math.max(0, at - pos), Math.max(0, pos - at), Math.min(p.length, pos + b.length - at));
+    return b;
+  };
+  const src = new ByteSource(read, size, () => { throw new Error('no streaming here'); });
+  const u = tokenizeAs(src, 'tar');
+  assert.ok(u.lossless());
+  assert.deepEqual(u.repairMap(), []);
+  assert.deepEqual(outlineView(src, 'tar', 2).split('\n').slice(1).map((l) => l.replace(/, 0644.*/, '')), ['{ tar', '  file "big.bin": 5368709120 bytes', '  file "small.txt": 5 bytes', '} tar']);
+  assert.equal(u.tar.end, second + 1024);
 });
 
 // gzip lives in codecs/, outside the tokenizers: tdump unwraps it, then the
