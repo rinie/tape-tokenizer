@@ -45,4 +45,11 @@ const unsafePath = (n) => n.startsWith('/') || /^[A-Za-z]:/.test(n) || n.include
 // whether a latin1-held byte string is valid UTF-8
 const utf8ok = (s) => { try { new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(s, 'latin1')); return true; } catch { return false; } };
 
-export { reader, crc32, bytesLabel, unsafePath, utf8ok };
+// CRC-32 carried on from an earlier one over the bytes before (as zlib.crc32)
+function crc32Seeded(bytes, prev = 0) {
+  let c = (prev ^ 0xFFFFFFFF) >>> 0;
+  for (const x of bytes) c = CRC_TABLE[(c ^ x) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+export { reader, crc32, crc32Seeded, bytesLabel, unsafePath, utf8ok };

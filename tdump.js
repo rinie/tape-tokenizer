@@ -242,6 +242,10 @@ OPTIONS
                    outline and the dump go window by window, under a
                    line naming its bytes and first line; the report adds
                    the windows up, findings on their line in the file.
+                   A zip past 512 MiB is read by range instead: headers
+                   and directory from the file, each entry's data left
+                   there as its byte range (streamed for --report's
+                   CRC checks).
   -h, --help       Show this help and exit.
   -V, --version    Print version and exit.
 
@@ -455,14 +459,20 @@ function inRawText(u, t) {
 // --report: is the file whole, and what is wrong with it — the lossless
 // check and every finding with its line (for a binary format its byte
 // offset: a binary file has no lines), then what the format's view adds:
-// its own checks (zip's and PNG's decompression) and a summary.
+// its own checks (zip's and PNG's decompression) and a summary. A zip read
+// by range (codecs/bytesource.js) streams its entries' data for the CRC
+// checks: its view's report is a promise, and so is this one then.
 function reportView(src, lang) {
   const u = tokenize(src, lang);
   const view = VIEWS[lang];
   const binary = !!view?.binary;
   const lineOf = (off) => src.slice(0, off).split('\n').length;
-  const out = [`report (${lang}): ${u.length} tokens, ${src.length} ${binary ? 'bytes' : 'chars'}, lossless ${u.reconstruct() === src ? 'PASS' : 'FAIL'}`];
+  const out = [`report (${lang}): ${u.length} tokens, ${src.length} ${binary ? 'bytes' : 'chars'}, lossless ${u.lossless() ? 'PASS' : 'FAIL'}`];
   const extra = view?.report ? view.report(u, lang, src) : {};
+  if (typeof extra.then === 'function') return extra.then((x) => reportLines(out, u, x, binary, lineOf));
+  return reportLines(out, u, extra, binary, lineOf);
+}
+function reportLines(out, u, extra, binary, lineOf) {
   const findings = [...u.repairMap(), ...(extra.findings || [])].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   out.push(findings.length ? `findings (${findings.length}):` : 'findings: none');
   for (const f of findings) {
@@ -541,8 +551,9 @@ function outlineView(src, lang, maxDepth, { clike = false, range = null } = {}) 
 // concatenates back to the original.
 function dumpTokens(src, mode = 'brief', lang = 'js') {
   const u = tokenize(src, lang);
-  const unit = detectIndentUnit(src);
+  const unit = detectIndentUnit(typeof src === 'string' ? src : '');
   const state = { units: 0, afterNl: true };   // file start counts as a line start
+  let left = 0;                                // extents: bytes left in the file
   const lines = [];
 
   if (mode === 'brief') lines.push(`indent unit: ${unit.label}; on the indent token: +1/-1 = level change (sign first), = unchanged; \\n is its own token`);
@@ -559,7 +570,10 @@ function dumpTokens(src, mode = 'brief', lang = 'js') {
     const lexeme = u.lexemeOf(t);
     let value;
     if (klass !== KLASS.WS) state.afterNl = false;   // any non-ws token ends the line-start window
-    if (mode === 'full') value = JSON.stringify(u.rawOf(t));               // exact, revertible
+    const extent = u.extentOf(t);
+    if (extent) left++;
+    if (extent) value = `‹${extent[1] - extent[0]} bytes at ${extent[0]}, left in the file›`;
+    else if (mode === 'full') value = JSON.stringify(u.rawOf(t));          // exact, revertible
     else if (klass === KLASS.WS) {
       const isNl = u.tagOf(t) === 0x10;
       const nextIsIntraWs = t + 1 < u.length && u.classOf(t + 1) === KLASS.WS && u.tagOf(t + 1) !== 0x10;
@@ -574,7 +588,7 @@ function dumpTokens(src, mode = 'brief', lang = 'js') {
   }
 
   const footer = [`${u.length} tokens`];
-  if (mode === 'full') footer.push(`lossless: ${u.reconstruct() === src ? 'PASS (value column reverts to the original)' : 'FAIL'}`);
+  if (mode === 'full') footer.push(`lossless: ${u.lossless() ? `PASS (value column reverts to the original${left ? ', the ‹…› ranges read from the file' : ''})` : 'FAIL'}`);
   if (mode === 'signal') footer.push('trivia omitted (still on the tape — this is a view, not a loss)');
   lines.push(`── ${footer.join('; ')} ──`);
   return lines.join('\n');
@@ -604,7 +618,7 @@ function reportWindows(source) {
     const u = tokenize(w.src, source.lang);
     tokens += u.length;
     count++;
-    if (u.reconstruct() !== w.src) lossless = false;
+    if (!u.lossless()) lossless = false;
     const fs = [...u.repairMap(), ...view.collect(u, w.src, acc, w.line)].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
     // lines, counted on through the window
     let at = 0;
@@ -623,7 +637,7 @@ function reportWindows(source) {
   return out.join('\n');
 }
 
-function main() {
+async function main() {
   let parsed;
   try {
     parsed = parseArgs({
@@ -681,10 +695,10 @@ function main() {
     } catch (e) { if (e.tooLarge) fail(e.message); throw e; }
     return;
   }
-  if (values.report) { process.stdout.write(head + reportView(src, lang) + '\n'); return; }
+  if (values.report) { process.stdout.write(head + await reportView(src, lang) + '\n'); return; }
   process.stdout.write(head + (outlineDepth ? outlineView(src, lang, outlineDepth, { clike: !!values.clike }) : dumpTokens(src, mode, lang)) + '\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
 
 export { dumpTokens, detectIndentUnit, briefWs, outlineView, reportView, VIEWS };

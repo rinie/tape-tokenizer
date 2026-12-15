@@ -50,6 +50,9 @@ OPTIONS
   -w, --window <MB>   Search an mbox in windows of about this many MiB
                       (one past 512 MiB always is: 256 MiB), the hits of
                       each under a line naming its bytes and first line.
+                      (A zip past 512 MiB needs no window: it is read by
+                      range, its entries' data never read — names and
+                      headers are searched.)
   -h, --help          Show this help and exit.
   -V, --version       Print version and exit.
 

@@ -768,13 +768,15 @@ class UniLexer {
 
   // Shared tape builder — every mode (tokenize/tokenizeXml/tokenizeSql/
   // tokenizePy/tokenizeYaml) routes through this one emit/link/finish trio.
-  _tape() {
+  // wide: offsets past 4 GiB (a zip read from the file, codecs/bytesource.js)
+  _tape(wide = false) {
+    const Off = wide ? Float64Array : Uint32Array;
     const pools = KLASS_NAME.map(() => []);
     const internMaps = KLASS_NAME.map((_, k) => (INTERNED.has(k) ? new Map() : null));
     let cap = 1024;
     let tagArr = new Uint8Array(cap);
     let poolArr = new Uint32Array(cap);
-    let offArr = new Uint32Array(cap);
+    let offArr = new Off(cap);
     let linkArr = new Int32Array(cap).fill(-1);
     let depthArr = new Uint32Array(cap);
     let n = 0;
@@ -782,7 +784,7 @@ class UniLexer {
       cap *= 2;
       const a = new Uint8Array(cap); a.set(tagArr); tagArr = a;
       const b = new Uint32Array(cap); b.set(poolArr); poolArr = b;
-      const c = new Uint32Array(cap); c.set(offArr); offArr = c;
+      const c = new Off(cap); c.set(offArr); offArr = c;
       const d = new Int32Array(cap).fill(-1); d.set(linkArr.subarray(0, n)); linkArr = d;
       const e = new Uint32Array(cap); e.set(depthArr); depthArr = e;
     };
@@ -1491,7 +1493,13 @@ class UniLexer {
     // ('<', '</', an absorbed '>' or '/>') is recovered from the token's source
     // SPAN — tokens are contiguous, so span = this offset to the next. This is
     // §13b's offset+length raw-slice option, applied to the tag class.
+    // extents: tokens whose bytes were left in the file (a source read by
+    // range, codecs/bytesource.js) — tape index -> end offset. Their lexeme
+    // is '' (nothing was read); rawOf reads them when asked.
+    let extents = null;
+    const extentOf = (t) => (extents && extents.has(t) ? [offArr[t], extents.get(t)] : null);
     const rawOf = (t) => {
+      if (extents && extents.has(t)) return src.slice(offArr[t], extents.get(t));
       if (xml && classTable[tagArr[t]] === KLASS.TAG) {
         return src.slice(offArr[t], t + 1 < n ? offArr[t + 1] : src.length);
       }
@@ -1548,6 +1556,23 @@ class UniLexer {
       return out;
     }
 
+    // Lossless: the tokens put back together are the source. A source read
+    // by range (or with extents) is never one string: each token is compared with the
+    // bytes at its offset, an extent covering its range by construction,
+    // and together they must run from 0 to the end without a gap.
+    function lossless() {
+      if (typeof src === 'string' && !extents) return reconstruct() === src;
+      let pos = 0;
+      for (let t = 0; t < n; t++) {
+        if (offArr[t] !== pos) return false;
+        if (extents && extents.has(t)) { const e = extents.get(t); if (e < pos) return false; pos = e; continue; }
+        const raw = rawOf(t);
+        if (!src.startsWith(raw, pos)) return false;
+        pos += raw.length;
+      }
+      return pos === src.length;
+    }
+
     // The listed-next-to-the-lexer view: tag char, class, depth, link, lexeme.
     function dump({ limit = n } = {}) {
       const rows = [];
@@ -1597,6 +1622,7 @@ class UniLexer {
       KLASS, KLASS_NAME, INTERNED,
       tagOf, charOf, classOf, lexemeOf, offsetOf, linkOf, depthOf, rawOf, mnemonicOf,
       toPrintable, reconstruct, dump, poolStats, occurrences, repairMap,
+      lossless, extentOf, setExtents: (m) => { extents = m.size ? m : null; },
     };
   }
 }

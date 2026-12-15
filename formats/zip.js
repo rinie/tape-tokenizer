@@ -40,10 +40,40 @@ import { reader, crc32, unsafePath, utf8ok } from '../bytes.js';
 // stored entry whose size only its descriptor gives, a name flagged UTF-8
 // that is not, a name that leaves the extraction directory. Data is never
 // decompressed here (tdump --report checks CRCs).
+//
+// A zip past 512 MiB comes as a ByteSource (codecs/bytesource.js): the same
+// string methods, answered from the file. Then the entries' data is never
+// read — each is an extent on the tape, its byte range — nor is a run of
+// unaccounted bytes past GAP; the scans for signatures look only outside
+// the entries' data. What is read is the headers, the directory and the end.
+const GAP = 1024 * 1024;
+// zip64 extended information (extra id 0x0001) in the extra fields [x,
+// end): the 64-bit values of rec's fields that are 0xFFFFFFFF, in this
+// order (the view reads directory records with it too)
+export function zip64Of({ u16, u64 }, x, end, rec) {
+  while (x + 4 <= end) {
+    const id = u16(x);
+    const sz = u16(x + 2);
+    if (id === 1) {
+      let k = x + 4;
+      for (const f of ['usize', 'csize', 'localOff']) if (f in rec && rec[f] === 0xFFFFFFFF && k + 8 <= x + 4 + sz) { rec[f] = u64(k); k += 8; }
+      return;
+    }
+    x += 4 + sz;
+  }
+}
 export function tokenizeZip(src) {
-  const tp = this._tape();
-  const { emit, link } = tp;
   const len = src.length;
+  const sparse = typeof src !== 'string';
+  const tp = this._tape(len > 0xFFFFFFFF);
+  const { emit, link } = tp;
+  const extents = new Map();
+  // bytes [p, q) as one token: an extent when the source is read by range
+  // and they are data (or more than GAP), else their text
+  const bytes = (tag, klass, p, q, depth, data = false) => {
+    if (sparse && (data || q - p > GAP)) { const i = emit(tag, klass, '', p, depth); extents.set(i, q); return i; }
+    return emit(tag, klass, src.slice(p, q), p, depth);
+  };
   const found = [];
   const { u16, u32, u64 } = reader(src, true);
   const LOC = 'PK\x03\x04';
@@ -54,20 +84,7 @@ export function tokenizeZip(src) {
   const DESC = 'PK\x07\x08';
   const at = (p, s) => src.startsWith(s, p);
   const MAX32 = 0xFFFFFFFF;
-  // zip64 extended information (extra id 0x0001): the 64-bit values of
-  // the fields that are 0xFFFFFFFF, in this order
-  const zip64Extra = (x, end, rec) => {
-    while (x + 4 <= end) {
-      const id = u16(x);
-      const sz = u16(x + 2);
-      if (id === 1) {
-        let k = x + 4;
-        for (const f of ['usize', 'csize', 'localOff']) if (f in rec && rec[f] === MAX32 && k + 8 <= x + 4 + sz) { rec[f] = u64(k); k += 8; }
-        return;
-      }
-      x += 4 + sz;
-    }
-  };
+  const zip64Extra = (x, end, rec) => zip64Of({ u16, u64 }, x, end, rec);
   // the Info-ZIP Unicode Path extra (0x7075): a UTF-8 name for readers that
   // honour it, valid only while its CRC-32 matches the header's name. A
   // reader that ignores it reads the header's name instead — so they must
@@ -160,7 +177,7 @@ export function tokenizeZip(src) {
   const locals = [];
   const gap = (p, q, kind) => {
     if (q <= p) return;
-    emit(0x54, KLASS.TEXT, src.slice(p, q), p, depth);
+    bytes(0x54, KLASS.TEXT, p, q, depth);
     if (kind) found.push({ kind, char: `${q - p} bytes`, offset: p });
   };
   // the next place something starts after p: a local header the
@@ -168,7 +185,7 @@ export function tokenizeZip(src) {
   const nextStart = (p) => {
     let n = dirStart > p ? dirStart : len;
     for (const r of cen) if (r.localOff > p && r.localOff < n) n = r.localOff;
-    if (!cen.length) for (const sg of [LOC, CEN]) { const s = src.indexOf(sg, p + 1); if (s !== -1 && s < n) n = s; }
+    if (!cen.length) for (const sg of [LOC, CEN]) { const s = src.indexOf(sg, p + 1, n + 4); if (s !== -1 && s < n) n = s; }
     return n;
   };
   const dataRanges = [];
@@ -182,8 +199,12 @@ export function tokenizeZip(src) {
     const cd = cenByOff.get(p);
     let size = rec.csize;
     if ((flags & 8) || size === MAX32) {                      // sizes in the descriptor: from the
-      const s = src.indexOf(DESC, d);                         // directory, else up to the descriptor
-      size = cd ? cd.csize : (s !== -1 && s < nextStart(p) ? s : nextStart(p)) - d;   // or what follows
+      if (cd) size = cd.csize;                                // directory, else up to the descriptor
+      else {                                                  // or what follows
+        const n = nextStart(p);
+        const s = src.indexOf(DESC, d, n + 4);
+        size = (s !== -1 && s < n ? s : n) - d;
+      }
     }
     let e = d + Math.max(0, size);                             // never before its own header
     if (e > len) { found.push({ kind: 'data-cut-off', char: src.substr(p + 30, nlen), offset: p }); e = len; }
@@ -196,7 +217,7 @@ export function tokenizeZip(src) {
     depth++;
     if (nlen) emit(T.STRING, KLASS.STRING, src.slice(p + 30, Math.min(len, p + 30 + nlen)), p + 30, depth);
     if (xlen && p + 30 + nlen < len) emit(0x2B, KLASS.PUNCT, src.slice(p + 30 + nlen, d), p + 30 + nlen, depth);
-    if (e > d) emit(0x54, KLASS.TEXT, src.slice(d, e), d, depth);
+    if (e > d) bytes(0x54, KLASS.TEXT, d, e, depth, true);
     if (de > e) emit(0x2B, KLASS.PUNCT, src.slice(e, de), e, depth);
     depth--;
     link(idx, emit(TAG_IMPLIED, KLASS.TAG, 'entry', de, depth));
@@ -230,7 +251,7 @@ export function tokenizeZip(src) {
     if (z64 >= p) {                                            // zip64 end record and locator
       gap(p, z64, 'unaccounted-bytes');
       const z64end = Math.min(len, z64 + 12 + u64(z64 + 4));
-      emit(0x2B, KLASS.PUNCT, src.slice(z64, z64end), z64, depth);
+      bytes(0x2B, KLASS.PUNCT, z64, z64end, depth);
       p = z64end;
     }
     if (z64loc >= p) { gap(p, z64loc, 'unaccounted-bytes'); emit(0x2B, KLASS.PUNCT, src.slice(z64loc, z64loc + 20), z64loc, depth); p = z64loc + 20; }
@@ -278,8 +299,16 @@ export function tokenizeZip(src) {
   // where zip readers disagree, beyond the two headers
   // another end record outside every entry's data (a zip stored inside one
   // is data): a reader that searches from the end may take the other
-  for (let q = src.indexOf(END); q >= 0; q = src.indexOf(END, q + 1)) {
-    if (q !== eocd && !dataRanges.some(([a, b]) => q >= a && q < b)) found.push({ kind: 'multiple-end-records', char: `the one used is at ${eocd}`, offset: q });
+  const otherEnd = (q) => { if (q !== eocd && !dataRanges.some(([a, b]) => q >= a && q < b)) found.push({ kind: 'multiple-end-records', char: `the one used is at ${eocd}`, offset: q }); };
+  if (!sparse) for (let q = src.indexOf(END); q >= 0; q = src.indexOf(END, q + 1)) otherEnd(q);
+  else {
+    // read by range: only the bytes outside every entry's data are searched
+    let from = 0;
+    const merged = [...dataRanges].sort((x, y) => x[0] - y[0]);
+    for (const [a, b] of [...merged, [len, len]]) {
+      for (let q = src.indexOf(END, from, a + 3); q !== -1 && q < a; q = src.indexOf(END, q + 1, a + 3)) otherEnd(q);
+      from = Math.max(from, b);
+    }
   }
   // the directory's names: twice (which one is extracted?), not UTF-8 when
   // flagged so, leaving the extraction directory; entries a streaming reader
@@ -306,6 +335,7 @@ export function tokenizeZip(src) {
   }
 
   const r = tp.finish(this, src, TAG_CLASS_XML, true);
+  r.setExtents(extents);
   const balance = r.repairMap;
   r.repairMap = () => [...balance(), ...found].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   return r;
