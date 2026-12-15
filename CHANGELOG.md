@@ -58,7 +58,20 @@ page tree (#133) and the text PDF pages show, searchable (#134), cut as
 After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**.
 After it, mailboxes (#140), mailboxes past 512 MiB read in
 windows (#141), zips past 512 MiB read by range (#142), and tars
-past 512 MiB read by range (#143).
+past 512 MiB read by range (#143), cut as **v0.22.0**.
+
+## v0.22.0 · 2026-12-15
+
+Four steps after v0.21.0 (#140–#143): **mailboxes**, and files past
+Node's 512 MiB string limit. An mbox splits at its envelope lines, each
+message read as eml, with envelope checks (dates, Content-Length,
+duplicate Message-IDs). A larger mbox is read in 256 MiB windows cut
+before a `From ` line. A zip or a tar past 512 MiB is read by range: the
+headers (and a zip's directory) come from the file, each member's data
+stays there as an extent, and zip CRCs are checked by streaming.
+Zip64 archives past 4 GiB work. 50 local mailboxes up to 670 MB
+(about 49,500 messages) stay lossless with no throws; generated zips
+of 631 MB and 4.4 GB and a 639 MB tar read lossless.
 
 ## PR #143 — tar: past 512 MiB, read by range · 2026-12-15
 
