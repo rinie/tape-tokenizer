@@ -69,7 +69,7 @@ duplicate Message-IDs). A larger mbox is read in 256 MiB windows cut
 before a `From ` line. A zip or a tar past 512 MiB is read by range: the
 headers (and a zip's directory) come from the file, each member's data
 stays there as an extent, and zip CRCs are checked by streaming.
-Zip64 archives past 4 GiB work. 50 local mailboxes up to 670 MB
+Zip64 archives past 4 GiB work. 57 local mailboxes up to 670 MB
 (about 49,500 messages) stay lossless with no throws; generated zips
 of 631 MB and 4.4 GB and a 639 MB tar read lossless.
 
