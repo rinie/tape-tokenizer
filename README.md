@@ -84,8 +84,8 @@ grammared into an AST.
   a larger mbox is read in windows of 256 MiB (`--window <MB>` for
   another size), each cut before a `From ` line and lossless on its
   own; the report adds them up, with findings on their line in the
-  file. A zip cannot be cut like that, but it is read by range instead
-  (below); a pdf past 512 MiB is refused with the reason.
+  file. A zip or a tar cannot be cut like that, but they are read by
+  range instead (below); a pdf past 512 MiB is refused with the reason.
 - **Zip archives (`.zip`, and `.docx`, `.xlsx`, `.epub`, `.jar`, … built
   on it) — the first binary format.** The file is read as latin1, one
   character per byte, so the tape's offsets are byte offsets and the
@@ -142,7 +142,14 @@ grammared into an AST.
   file of the same name (replace the link, or write through it?), a member
   under a symlink or a file, a hardlink to something missing, later, a
   symlink, a directory, or written again after the link. Checked against
-  every case of tar-minefield, the tree cases included.
+  every case of tar-minefield, the tree cases included. A tar past 512
+  MiB is read by range, like a zip: each header is read where the sizes
+  before it say it is, and each member's data stays in the file as an
+  extent (as do a damaged run, record padding or trailing bytes past
+  1 MiB) — same tape, findings and report as when it is read whole. A
+  pax or GNU long-name header past 1 MiB is then not read either
+  (`extension-not-read`). A compressed tar is unwrapped in memory first,
+  so a `.tar.gz` past 512 MiB needs the memory for its unwrapped bytes.
 - **Compressed files (`.tar.gz`, `.tgz`, any `.gz`).** Unwrapped before
   tokenizing by `codecs/`, outside the tokenizers: the inner file's own mode
   reads the decompressed bytes (`x.tar.gz` → tar, `x.svgz` → xml; on stdin,

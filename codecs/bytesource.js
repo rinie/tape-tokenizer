@@ -44,6 +44,7 @@ class ByteSource {
     if (!(p >= 0 && p < this.length)) return NaN;
     return this.page(Math.floor(p / PAGE))[p % PAGE];
   }
+  charAt(p) { const c = this.charCodeAt(p); return c === c ? String.fromCharCode(c) : ''; }
   // [a, b) as a latin1 string, the way String.prototype.slice clamps
   slice(a = 0, b = this.length) {
     const len = this.length;

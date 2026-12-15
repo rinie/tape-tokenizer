@@ -37,7 +37,7 @@ function line(ctx, t, s) {
     const h = ctx.headers.get(u.offsetOf(t));
     if (h) return { text: tarLabel(h), next: s.link + 1 };
   }
-  if (s.klass === KLASS.TEXT) return { text: bytesLabel(u.lexemeOf(t)), next: t + 1 };
+  if (s.klass === KLASS.TEXT) { const x = u.extentOf(t); return { text: x ? `<${x[1] - x[0]} bytes>` : bytesLabel(u.lexemeOf(t)), next: t + 1 }; }
   return null;
 }
 

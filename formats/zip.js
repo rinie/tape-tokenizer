@@ -4,7 +4,7 @@
 
 import { TAG_IMPLIED, KLASS, TAG_CLASS_XML } from '../tape-defs.js';
 import { T } from '../token-tags.js';
-import { reader, crc32, unsafePath, utf8ok } from '../bytes.js';
+import { reader, crc32, unsafePath, utf8ok, extentEmitter } from '../bytes.js';
 
 // ── zip mode (PKWARE APPNOTE) — a binary format ──────────────────────────
 // The source is the file read as latin1: one char per byte, so offsets
@@ -46,7 +46,6 @@ import { reader, crc32, unsafePath, utf8ok } from '../bytes.js';
 // read — each is an extent on the tape, its byte range — nor is a run of
 // unaccounted bytes past GAP; the scans for signatures look only outside
 // the entries' data. What is read is the headers, the directory and the end.
-const GAP = 1024 * 1024;
 // zip64 extended information (extra id 0x0001) in the extra fields [x,
 // end): the 64-bit values of rec's fields that are 0xFFFFFFFF, in this
 // order (the view reads directory records with it too)
@@ -64,16 +63,9 @@ export function zip64Of({ u16, u64 }, x, end, rec) {
 }
 export function tokenizeZip(src) {
   const len = src.length;
-  const sparse = typeof src !== 'string';
   const tp = this._tape(len > 0xFFFFFFFF);
   const { emit, link } = tp;
-  const extents = new Map();
-  // bytes [p, q) as one token: an extent when the source is read by range
-  // and they are data (or more than GAP), else their text
-  const bytes = (tag, klass, p, q, depth, data = false) => {
-    if (sparse && (data || q - p > GAP)) { const i = emit(tag, klass, '', p, depth); extents.set(i, q); return i; }
-    return emit(tag, klass, src.slice(p, q), p, depth);
-  };
+  const { sparse, extents, bytes } = extentEmitter(src, emit);
   const found = [];
   const { u16, u32, u64 } = reader(src, true);
   const LOC = 'PK\x03\x04';
@@ -335,7 +327,7 @@ export function tokenizeZip(src) {
   }
 
   const r = tp.finish(this, src, TAG_CLASS_XML, true);
-  r.setExtents(extents);
+  if (sparse) r.setExtents(extents);
   const balance = r.repairMap;
   r.repairMap = () => [...balance(), ...found].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
   return r;

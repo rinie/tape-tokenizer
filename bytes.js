@@ -52,4 +52,21 @@ function crc32Seeded(bytes, prev = 0) {
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-export { reader, crc32, crc32Seeded, bytesLabel, unsafePath, utf8ok };
+// A binary file past 512 MiB comes as a ByteSource (codecs/bytesource.js),
+// read by range: a tokenizer leaves what it need not read — an archive
+// member's data, a run of more than GAP bytes it cannot place — in the file,
+// as an extent on the tape (unilexer.js _result: extentOf). bytes(tag,
+// klass, p, q, depth, data) emits [p, q) as such a token or as its text;
+// after finish, setExtents(extents).
+const GAP = 1024 * 1024;
+function extentEmitter(src, emit) {
+  const sparse = typeof src !== 'string';
+  const extents = new Map();
+  const bytes = (tag, klass, p, q, depth, data = false) => {
+    if (sparse && (data || q - p > GAP)) { const i = emit(tag, klass, '', p, depth); extents.set(i, q); return i; }
+    return emit(tag, klass, src.slice(p, q), p, depth);
+  };
+  return { sparse, extents, bytes };
+}
+
+export { reader, crc32, crc32Seeded, extentEmitter, GAP, bytesLabel, unsafePath, utf8ok };
