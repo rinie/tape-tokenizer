@@ -13,12 +13,13 @@ import { UniLexer, KLASS, tokenizeAs } from './unilexer.js';
 import { crc32 } from './bytes.js';
 import { gunzip } from './codecs/gzip.js';
 import { unzstd } from './codecs/zstd.js';
-import { langOfFile, windowsOf } from './codecs/index.js';
+import { langOfFile, windowsOf, openSource } from './codecs/index.js';
+import { ByteSource, bufferSource } from './codecs/bytesource.js';
 import { LexicalScanner, XML_TABLE, HTML_TABLE, JS_TABLE } from './lexical-scanner.js';
 import { mergeGate } from './mergegate.js';
 import { topLevelUnits } from './sfdiff.js';
 import { analyze } from './defuse.js';
-import { outlineView, reportView } from './tdump.js';
+import { outlineView, reportView, dumpTokens } from './tdump.js';
 import { parseCMap, fontDecoder, textObjects } from './formats/pdf.text.js';
 import { view as emlView } from './formats/eml.view.js';
 import { view as mboxView } from './formats/mbox.view.js';
@@ -35,6 +36,9 @@ function test(name, fn) {
   try { fn(); passed++; console.log(`  ✓ ${name}`); }
   catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e.message.split('\n').join('\n      ')}`); }
 }
+// a test that awaits: run after the others, in order
+const later = [];
+const testAsync = (name, fn) => later.push([name, fn]);
 
 // significant tokens as [mnemonic, lexeme] pairs; every tape must also be lossless
 function sig(tp) {
@@ -1047,7 +1051,9 @@ function makeZip(entries, comment = '') {
   end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16); end.writeUInt16LE(com.length, 20);
   return Buffer.concat([...parts, cd, end, com]);
 }
+const zipCases = [];                                       // read again by range, below
 const zipKinds = (buf) => {
+  zipCases.push(buf);
   const s = buf.toString('latin1');
   const u = new UniLexer().tokenizeZip(s);
   assert.equal(u.reconstruct(), s, 'lossless');
@@ -1163,7 +1169,93 @@ test('zip: lossless on seeded random cuts, flips and inserted signatures', () =>
     const s = b.toString('latin1');
     assert.equal(new UniLexer().tokenizeZip(s).reconstruct(), s, b.toString('hex'));
     reportView(s, 'zip');
+    if (n % 5 === 0) zipCases.push(b);
   }
+});
+
+// a zip read by range (codecs/bytesource.js) is the same tape, its entries'
+// data extents: every zip the tests above built, and 300 of the fuzzed ones
+testAsync('zip read by range: the same tape, report and outline as read whole', async () => {
+  zipCases.push(readFileSync('samples/sample.zip'));
+  for (const buf of zipCases) {
+    const s = buf.toString('latin1');
+    const src = bufferSource(buf);
+    const a = new UniLexer().tokenizeZip(s);
+    const b = new UniLexer().tokenizeZip(src);
+    const hex = buf.toString('hex');
+    assert.equal(b.length, a.length, hex);
+    for (let t = 0; t < a.length; t++) {
+      assert.ok(a.tagOf(t) === b.tagOf(t) && a.offsetOf(t) === b.offsetOf(t) && a.linkOf(t) === b.linkOf(t) && a.depthOf(t) === b.depthOf(t), `token ${t}: ${hex}`);
+      assert.equal(b.extentOf(t) ? b.rawOf(t) : b.lexemeOf(t), a.lexemeOf(t), `token ${t}: ${hex}`);
+    }
+    assert.ok(b.lossless(), hex);
+    assert.deepEqual(b.repairMap(), a.repairMap(), hex);
+    assert.equal(outlineView(src, 'zip', 99, { clike: true }), outlineView(s, 'zip', 99, { clike: true }), hex);
+    assert.equal(await reportView(src, 'zip'), reportView(s, 'zip'), hex);
+  }
+  // the extents in a dump, and a run of unaccounted bytes past 1 MiB left in the file too
+  const z = makeZip([{ name: 'a.txt', data: 'alpha'.repeat(50) }]);
+  const stub = Buffer.concat([Buffer.alloc(1100000, 0x41), z]);
+  const u = new UniLexer().tokenizeZip(bufferSource(stub));
+  const kept = [...Array(u.length).keys()].map((t) => u.extentOf(t)).filter(Boolean);
+  assert.deepEqual(kept.map(([x, y]) => y - x), [1100000, deflateRawSync('alpha'.repeat(50)).length]);
+  assert.ok(u.lossless());
+  assert.match(outlineView(bufferSource(stub), 'zip', 99), /^<1100000 bytes>$/m);
+  assert.match(dumpTokens(bufferSource(stub), 'full', 'zip'), /‹1100000 bytes at 0, left in the file›[\s\S]*lossless: PASS \(value column reverts to the original, the ‹…› ranges read from the file\)/);
+  assert.equal(await reportView(bufferSource(stub), 'zip'), reportView(stub.toString('latin1'), 'zip'));
+  // openSource reads a zip by range when asked (or past 512 MiB)
+  const o = openSource('samples/sample.zip', null, 'js', { byRange: true });
+  assert.equal(typeof o.src, 'object');
+  assert.equal(o.lang, 'zip');
+  assert.equal(await reportView(o.src, 'zip'), reportView(readFileSync('samples/sample.zip', 'latin1'), 'zip'));
+  o.src.close();
+  assert.throws(() => `${o.src}`, /not one string/);
+});
+
+// past 4 GiB: offsets wider than 32 bits, zip64 sizes and offsets, on a file
+// that is all zeros but where its headers are (never written to disk)
+test('zip read by range: past 4 GiB, zip64 offsets and sizes', () => {
+  const big = 5 * 2 ** 30;                                     // one stored entry of 5 GiB
+  const name = Buffer.from('big.bin');
+  const x64 = (vals) => { const b = Buffer.alloc(4 + 8 * vals.length); b.writeUInt16LE(1, 0); b.writeUInt16LE(8 * vals.length, 2); vals.forEach((v, i) => b.writeBigUInt64LE(BigInt(v), 4 + 8 * i)); return b; };
+  const lx = x64([big, big]);
+  const loc = Buffer.alloc(30);
+  loc.writeUInt32LE(0x04034b50, 0); loc.writeUInt16LE(45, 4); loc.writeUInt32LE(0xFFFFFFFF, 18); loc.writeUInt32LE(0xFFFFFFFF, 22);
+  loc.writeUInt16LE(name.length, 26); loc.writeUInt16LE(lx.length, 28);
+  const head = Buffer.concat([loc, name, lx]);
+  const second = head.length + big;                            // a small entry past 4 GiB
+  const n2 = Buffer.from('small.txt');
+  const loc2 = Buffer.alloc(30);
+  loc2.writeUInt32LE(0x04034b50, 0); loc2.writeUInt16LE(20, 4); loc2.writeUInt32LE(crc32('hello'), 14); loc2.writeUInt32LE(5, 18); loc2.writeUInt32LE(5, 22); loc2.writeUInt16LE(n2.length, 26);
+  const tail0 = Buffer.concat([loc2, n2, Buffer.from('hello')]);
+  const cdAt = second + tail0.length;
+  const rec = (nm, size, crc, at, x) => { const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(45, 4); c.writeUInt16LE(45, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(size, 20); c.writeUInt32LE(size, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt16LE(x.length, 30); c.writeUInt32LE(at, 42); return Buffer.concat([c, nm, x]); };
+  const cd = Buffer.concat([rec(name, 0xFFFFFFFF, 0, 0, x64([big, big])), rec(n2, 5, crc32('hello'), 0xFFFFFFFF, x64([second]))]);
+  const z64 = Buffer.alloc(56); z64.writeUInt32LE(0x06064b50, 0); z64.writeBigUInt64LE(44n, 4);
+  z64.writeBigUInt64LE(2n, 24); z64.writeBigUInt64LE(2n, 32); z64.writeBigUInt64LE(BigInt(cd.length), 40); z64.writeBigUInt64LE(BigInt(cdAt), 48);
+  const lc = Buffer.alloc(20); lc.writeUInt32LE(0x07064b50, 0); lc.writeBigUInt64LE(BigInt(cdAt + cd.length), 8); lc.writeUInt32LE(1, 16);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0xFFFF, 8); end.writeUInt16LE(0xFFFF, 10); end.writeUInt32LE(0xFFFFFFFF, 12); end.writeUInt32LE(0xFFFFFFFF, 16);
+  const parts = [[0, head], [second, Buffer.concat([tail0, cd, z64, lc, end])]];
+  const size = second + parts[1][1].length;
+  const read = (pos, len) => {
+    const b = Buffer.alloc(Math.max(0, Math.min(len, size - pos)));
+    for (const [at, p] of parts) if (at < pos + b.length && at + p.length > pos) p.copy(b, Math.max(0, at - pos), Math.max(0, pos - at), Math.min(p.length, pos + b.length - at));
+    return b;
+  };
+  const src = new ByteSource(read, size, () => { throw new Error('no streaming here'); });
+  const u = new UniLexer().tokenizeZip(src);
+  assert.ok(u.lossless());
+  assert.deepEqual(u.repairMap(), []);
+  const o = outlineView(src, 'zip', 99).split('\n').slice(1);
+  assert.deepEqual(o, [
+    'entry "big.bin": stored, 5368709120 → 5368709120 bytes',
+    'entry "small.txt": stored, 5 → 5 bytes',
+    '{ directory',
+    '  file "big.bin": stored, 5368709120 → 5368709120 bytes @ 0',
+    `  file "small.txt": stored, 5 → 5 bytes @ ${second}`,
+    '} directory',
+  ]);
+  assert.ok(second > 2 ** 32 && u.offsetOf(u.length - 1) === cdAt + cd.length + 56 + 20);
 });
 
 const imageKinds = (buf, lang = 'jpeg') => {
@@ -1895,6 +1987,11 @@ test('qmd: CommonMark spec — every example lossless, block structure as pinned
   assert.deepEqual(rs.filter((r) => !r.match).map((r) => r.example),
     Object.keys(KNOWN).map(Number).sort((a, b) => a - b));
 });
+
+for (const [name, fn] of later) {
+  try { await fn(); passed++; console.log(`  ✓ ${name}`); }
+  catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e.message.split('\n').join('\n      ')}`); }
+}
 
 console.log(`\n── ${passed} passed, ${failed} failed ──`);
 process.exit(failed ? 1 : 0);

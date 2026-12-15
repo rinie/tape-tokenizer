@@ -84,8 +84,8 @@ grammared into an AST.
   a larger mbox is read in windows of 256 MiB (`--window <MB>` for
   another size), each cut before a `From ` line and lossless on its
   own; the report adds them up, with findings on their line in the
-  file. A zip or a pdf points back and forth by offset and cannot be
-  cut like that: past 512 MiB they are refused with the reason.
+  file. A zip cannot be cut like that, but it is read by range instead
+  (below); a pdf past 512 MiB is refused with the reason.
 - **Zip archives (`.zip`, and `.docx`, `.xlsx`, `.epub`, `.jar`, … built
   on it) — the first binary format.** The file is read as latin1, one
   character per byte, so the tape's offsets are byte offsets and the
@@ -100,7 +100,16 @@ grammared into an AST.
   and an extractor the directory, it also reports where they would
   disagree: duplicate names, overlapping entries, another end record, a
   Unicode Path extra naming another path, zip64 records that disagree,
-  names that leave the extraction directory.
+  names that leave the extraction directory. A zip past 512 MiB (a
+  Google Takeout archive, a backup) is read by range: its end record,
+  directory and local headers are read from the file where they say
+  they are, and each entry's data stays in the file as an extent — a
+  token that is its byte range (`‹N bytes at P, left in the file›` in
+  the dump). The tape and its findings are the same as when it is read
+  whole; lossless means every token matches the file at its offset and
+  together they cover it. `--report` streams each entry's data from the
+  file for its CRC-32; the outline and tfind never read it. Zip64
+  archives past 4 GiB work the same way.
 - **JPEG and TIFF, with their EXIF (`.jpg`; `.tif`, and the raw formats
   built on TIFF — `.dng`, `.nef`, `.cr2`, `.arw`, `.rw2`, …).** Read as
   bytes like zip. A JPEG is `image { … }` from SOI to EOI, a segment per

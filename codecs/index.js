@@ -9,6 +9,7 @@ import { readFileSync, openSync, readSync, closeSync, fstatSync } from 'node:fs'
 import { langOfPath, sourceEncoding, envelopeDate } from '../unilexer.js';
 import { isGzip, gunzip, gzipSummary } from './gzip.js';
 import { isZstd, unzstd, zstdSummary } from './zstd.js';
+import { fileSource, bufferSource } from './bytesource.js';
 
 // each codec: recognised by its magic bytes, never by the name alone
 const CODECS = [
@@ -73,15 +74,18 @@ function codecLines(codec) {
 // 2^29 - 24 characters. An mbox is a run of independent messages, so a
 // larger one is read in windows that start at an envelope line: each its
 // own tape, lossless on its own. (A zip or a pdf points back and forth by
-// offset and cannot be cut like that.)
+// offset and cannot be cut like that — but it says where everything is, so
+// a larger one is read by range instead: codecs/bytesource.js.)
 const WINDOW = 256 * 1024 * 1024;
 
 // How to read a file: { src, lang, codec } as readSource gives it, or, for
 // an mbox past the string limit (or any mbox when `window` bytes are
 // asked for), { windows, lang, codec, size } where windows() yields
 // { src, index, start, end, line } — bytes [start, end) of the (inner)
-// file, line the 1-based line it starts on.
-function openSource(path, lang = null, fallback = 'js', { window = 0 } = {}) {
+// file, line the 1-based line it starts on. A zip past the string limit
+// (or any zip when `byRange` is asked for) is { src, lang, codec } with src
+// a ByteSource: read by range, its entries' data left in the file.
+function openSource(path, lang = null, fallback = 'js', { window = 0, byRange = false } = {}) {
   if (path === '-') return readSource(path, lang, fallback);
   const fd = openSync(path, 'r');
   try {
@@ -97,9 +101,11 @@ function openSource(path, lang = null, fallback = 'js', { window = 0 } = {}) {
         const b = codec.bytes;
         return { lang: l, codec, size: b.length, windows: () => windowsOf((pos, len) => b.subarray(pos, pos + len), b.length, window || WINDOW) };
       }
+      if (l === 'zip' && (byRange || codec.bytes.length > MAX_STRING)) return { src: bufferSource(codec.bytes), lang: l, codec };
       return readSource(path, lang, fallback);
     }
     const l = lang ?? langOfFile(path) ?? (looksMbox(peek) ? 'mbox' : null);
+    if (l === 'zip' && (byRange || size > MAX_STRING)) return { src: fileSource(path), lang: l, codec: null };
     if (l === 'mbox' && (window || size > MAX_STRING)) {
       return {
         lang: l, codec: null, size,
@@ -148,4 +154,4 @@ function* windowsOf(read, total, size) {
   }
 }
 
-export { readSource, openSource, windowsOf, langOfFile, innerPath, codecLines, decode, WINDOW };
+export { readSource, openSource, MAX_STRING, windowsOf, langOfFile, innerPath, codecLines, decode, WINDOW };

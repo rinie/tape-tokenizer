@@ -56,8 +56,43 @@ tfind on binary formats (#131), cut as **v0.18.0**. After it, the PDF
 page tree (#133) and the text PDF pages show, searchable (#134), cut as
 **v0.19.0**. After it, tar's extracted tree (#136), cut as **v0.20.0**.
 After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**.
-After it, mailboxes (#140), and mailboxes past 512 MiB read in
-windows (#141).
+After it, mailboxes (#140), mailboxes past 512 MiB read in
+windows (#141), and zips past 512 MiB read by range (#142).
+
+## PR #142 — zip: past 512 MiB, read by range · 2026-12-15
+
+- A zip says where everything is: its end record, its directory, and the
+  offset of each entry's local header. So a zip past the string limit is
+  no longer refused: `openSource` hands the tokenizer a `ByteSource`
+  (`codecs/bytesource.js`), which answers the string methods a binary
+  tokenizer uses (`charCodeAt`, `startsWith`, `slice`, `indexOf`, …)
+  from the file through a small page cache. The zip tokenizer runs
+  unchanged on it, except that each entry's data — and any run of
+  unaccounted bytes past 1 MiB — goes on the tape as an **extent**: a
+  token whose bytes stay in the file (`u.extentOf(t)` gives its range).
+  The scans for signatures (a descriptor, another end record) look only
+  outside the entries' data.
+- Lossless for such a tape is `u.lossless()`: every token matches the
+  file at its offset, extents cover their range, and together they run
+  from the first byte to the last. Every tape has `lossless()` now; the
+  tools use it in place of `reconstruct() === src`.
+- Offsets past 4 GiB: a tape over such a file keeps them in a
+  Float64Array (Uint32Array otherwise).
+- `tdump --report` streams each extent through inflate for its CRC-32
+  (zlib's `crc32`), so the report is asynchronous for such a zip; the
+  outline, the dump (`‹N bytes at P, left in the file›`) and tfind read
+  only the headers.
+- The view now reads directory records through their zip64 extra: an
+  archive past 4 GiB showed the 0xFFFFFFFF placeholders for sizes and
+  offsets, and matched records to entries by them.
+- Tests: every zip the zip tests build, and 300 fuzzed ones, give the
+  same tape, outline and report read by range as read whole; a 5 GiB
+  zip64 file that is never written (zeros but for its headers) reads
+  with its offsets and sizes past 4 GiB.
+- Checked locally on generated archives: 631 MB with 20,004 entries
+  (report about 6 s, outline 0.5 s), and 4.4 GB zip64 (report about
+  3 s), both lossless with every CRC ok, and listed and extracted the
+  same by Windows' bsdtar.
 
 ## PR #141 — mbox: past 512 MiB, read in windows · 2026-12-14
 
