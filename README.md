@@ -109,7 +109,26 @@ grammared into an AST.
   whole; lossless means every token matches the file at its offset and
   together they cover it. `--report` streams each entry's data from the
   file for its CRC-32; the outline and tfind never read it. Zip64
-  archives past 4 GiB work the same way.
+  archives past 4 GiB work the same way. An entry is never inflated
+  past the size its headers declare (`size-mismatch`): a forged size
+  is how a zip bomb hides.
+- **MDZip (`.mdz`, [mdzip.org](https://mdzip.org), spec 1.2.2).** A zip
+  of Markdown documents and their assets, with an optional
+  `manifest.json`. It is the zip mode's tape, and `--report` adds what
+  the spec asks of a reader: entry paths (no `..`, `.`, empty segments,
+  reserved or control characters), names equal after NFC, a file that is
+  also a directory, names that differ only in case, names not UTF-8,
+  symbolic links and special files, methods other than stored and
+  deflate, encryption, the resource limits (an entry past 1 GiB or
+  1000:1, past 4 GiB in all); the manifest (unreadable, a critical field
+  wrong — `spec.version`, `mode`, `entryPoint` — a descriptive one
+  ignored, a member twice, a cover that is not there); the entry point
+  by the spec's rules, never a silent fallback; and every link in every
+  Markdown document (inline, images, references, HTML `src`/`href`,
+  not in code) resolved inside the archive — found, a URL, leaving the
+  archive, or unresolved. tfind searches the documents' text, line by
+  line. Run against the spec's own conformance fixtures (copied to
+  `conformance/mdzip/`, CC BY 4.0): all 136 rule cases and 12 archives.
 - **JPEG and TIFF, with their EXIF (`.jpg`; `.tif`, and the raw formats
   built on TIFF — `.dng`, `.nef`, `.cr2`, `.arw`, `.rw2`, …).** Read as
   bytes like zip. A JPEG is `image { … }` from SOI to EOI, a segment per
@@ -262,6 +281,11 @@ node tdump.js --outline 99 --clike samples\sample.zip
                                 :: directory { file "…": … @ 127 }, the archive comment
 node tdump.js --report samples\sample.zip
                                 :: findings by byte offset, entries by method, CRCs
+node tdump.js --report samples\sample.mdz
+                                :: the zip report, then mdzip: manifest, entry
+                                :: point, links resolved (one left unresolved)
+node tfind.js folded samples\sample.mdz
+                                :: found in index.md, line 7 (inflated)
 node tdump.js --outline 99 --clike samples\sample.tar
                                 :: tar: pax: path="…" then file "…": 55 bytes, 0644, …
 node tdump.js --report samples\sample.tar

@@ -59,6 +59,39 @@ After it, MHTML and MIME bodies read as a reader does (#138), cut as **v0.21.0**
 After it, mailboxes (#140), mailboxes past 512 MiB read in
 windows (#141), zips past 512 MiB read by range (#142), and tars
 past 512 MiB read by range (#143), cut as **v0.22.0**.
+After it, MDZip archives (#146).
+
+## PR #146 — mdz: MDZip archives (mdzip.org) · 2026-12-19
+
+- A `.mdz` (MDZip, spec 1.2.2) is a zip of Markdown documents and their
+  assets with an optional `manifest.json`. It is tokenized as a zip (the
+  same tape); `formats/mdz.js` holds the spec's rules as pure functions
+  and `formats/mdz.view.js` applies them to the archive's entries.
+- `--report` adds an `mdzip:` section and `mdz-` findings: invalid
+  entry paths, NFC duplicates, a file that is also a directory, case-only
+  twins, names not UTF-8 or UTF-8 without bit 11, symbolic links (never
+  followed) and special files, methods other than 0 and 8, encryption,
+  the spec's reference resource limits; the manifest checked field by
+  field (critical fields are errors, descriptive ones ignored with a
+  warning, duplicate members reported, a missing cover); the entry point
+  by Section 5.5 without silent fallback; every link in every Markdown
+  document resolved per Section 9.3 — percent-decoded once, NFC,
+  case-sensitive, `..` never clamped — and counted as inside, URL,
+  outside the archive, or unresolved (a finding).
+- tfind searches the documents' text, each match named by its line.
+- The zip view no longer inflates an entry past its declared size: one
+  that does is `size-mismatch` (the spec's forged-size zip bomb), as is
+  intact data whose size differs from the headers'.
+- `conformance/mdzip/`: the spec's shared fixtures, copied with their
+  CC BY 4.0 attribution; `conformance/mdzip.js` runs them. All 136 rule
+  cases (paths, entry sets, NFC matching, manifests, entry points, links)
+  pass, and its 12 archives — symlinks, BZIP2, project mode, hostile
+  content, three zip bombs — report what the cases expect. The rendering
+  checks and producer round-trips do not apply (nothing is rendered or
+  written).
+- `samples/sample.mdz`: a small guide with a manifest, two chapters, an
+  SVG cover, a URL, a link outside the archive, and one link left
+  unresolved on purpose.
 
 ## v0.22.0 · 2026-12-15
 
