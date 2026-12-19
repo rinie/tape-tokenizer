@@ -118,10 +118,12 @@ async function checkExtent(src, e) {
   let size = 0;
   // as the bytes read whole are: stopped one byte past a declared size
   const known = e.deflated && e.usize > 0 && e.usize !== 0xFFFFFFFF;
-  const past = new Error('past its declared size');
+  // stopping the stream may end the pipeline with the stream's own error
+  // (a premature close) rather than this one: the flag says what happened
+  let over = false;
   const count = async (chunks) => {
     for await (const b of chunks) {
-      if (known && size + b.length > e.usize) throw past;
+      if (known && size + b.length > e.usize) { over = true; throw new Error('past its declared size'); }
       crc = crcOf(b, crc); size += b.length;
     }
   };
@@ -133,9 +135,9 @@ async function checkExtent(src, e) {
     if (e.check === 'bad') e.problem = 'crc-mismatch';
     if (e.usize === 0xFFFFFFFF || !e.usize) e.usize = size;
     else if (size !== e.usize && e.check === 'ok') e.sizeProblem = `${size} bytes, declared ${e.usize}`;
-  } catch (x) {
+  } catch {
     e.check = 'bad';
-    if (x === past) { e.problem = 'size-mismatch'; e.name += `: inflates past its declared ${e.usize} bytes`; }
+    if (over) { e.problem = 'size-mismatch'; e.name += `: inflates past its declared ${e.usize} bytes`; }
     else e.problem = 'data-does-not-inflate';
   }
 }
