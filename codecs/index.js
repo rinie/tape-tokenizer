@@ -87,7 +87,7 @@ const WINDOW = 256 * 1024 * 1024;
 // limit (or any when `byRange` is asked for) is { src, lang, codec } with
 // src a ByteSource: read by range, its members' data left in the file. (A
 // compressed one is unwrapped in memory first, then read by range.)
-const BY_RANGE = new Set(['zip', 'tar']);
+const BY_RANGE = new Set(['zip', 'mdz', 'tar']);
 function openSource(path, lang = null, fallback = 'js', { window = 0, byRange = false } = {}) {
   if (path === '-') return readSource(path, lang, fallback);
   const fd = openSync(path, 'r');

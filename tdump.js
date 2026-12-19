@@ -38,13 +38,14 @@ import { view as emlView } from './formats/eml.view.js';
 import { view as mboxView } from './formats/mbox.view.js';
 import { decodeEntities } from './entities.js';
 import { view as zipView } from './formats/zip.view.js';
+import { view as mdzView } from './formats/mdz.view.js';
 import { view as tarView } from './formats/tar.view.js';
 import { view as pdfView } from './formats/pdf.view.js';
 import { view as imageView } from './formats/image.view.js';
 
 // each document or binary format's view, next to its tokenizer in formats/:
 // its outline lines (view.line), and what --report adds (view.report)
-const VIEWS = { ics: icsView, eml: emlView, mbox: mboxView, zip: zipView, tar: tarView, pdf: pdfView, jpeg: imageView, tiff: imageView, png: imageView };
+const VIEWS = { ics: icsView, eml: emlView, mbox: mboxView, zip: zipView, mdz: mdzView, tar: tarView, pdf: pdfView, jpeg: imageView, tiff: imageView, png: imageView };
 
 import { VERSION } from './version.js';
 
@@ -199,7 +200,11 @@ OPTIONS
                    mbox: messages, envelope senders and dates, Date:
                    headers more than a day from their envelope,
                    Message-IDs, >From lines, then the eml summary; for zip:
-                   entries by method, sizes, CRCs checked; for tar: the
+                   entries by method, sizes, CRCs checked; for mdz
+                   (MDZip, a zip of Markdown): the zip report, then the
+                   MDZip spec's checks — paths, names, symlinks, limits,
+                   the manifest, the entry point, and every Markdown
+                   link resolved in the archive; for tar: the
                    format, members by kind, extension headers, pax
                    keywords, the end and its padding; for pdf: version,
                    revisions, objects by /Type, xref tables and streams
@@ -212,7 +217,7 @@ OPTIONS
                    camera, Orientation, dates, GPS; for png: size, chunks,
                    CRCs, image data, text chunks, EXIF.
   -l, --lang <l>   Force language: js | xml | html | rust | sql | py | yaml |
-                   json5 | qmd | ics | eml | mbox | zip | tar | pdf | jpeg | tiff | png. Default: detect from the
+                   json5 | qmd | ics | eml | mbox | zip | mdz | tar | pdf | jpeg | tiff | png. Default: detect from the
                    file extension (.xml/.svg -> xml, .html/.htm -> html,
                    .rs -> rust, .sql/.pks/.pkb -> sql [Oracle], .py -> py,
                    .yaml/.yml -> yaml, .json/.json5/.jsonc -> json5,
@@ -222,7 +227,7 @@ OPTIONS
                    .mbox/.mbx -> mbox [mailbox; also a file whose first
                    line is a From envelope, like Thunderbird's folders],
                    .zip/.jar/.docx/.xlsx/.pptx/.odt/.ods/.odp/.epub ->
-                   zip, .tar -> tar, .pdf -> pdf, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
+                   zip, .mdz -> mdz, .tar -> tar, .pdf -> pdf, .jpg/.jpeg/.jfif -> jpeg, .tif/.tiff and TIFF-based
                    raw files (.dng/.nef/.cr2/.arw/.rw2/.orf/.pef) -> tiff,
                    .png/.apng -> png, else js). A gzip file (.gz, .tgz,
                    .svgz, or any input starting 1f 8b) is unwrapped first

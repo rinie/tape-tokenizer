@@ -27,6 +27,9 @@ import { envelopeDate } from './formats/eml.js';
 import { base64Problem, qpProblem } from './formats/eml.parts.js';
 import { deflateRawSync, deflateSync, gzipSync } from 'node:zlib';
 import { runSpec, KNOWN } from './conformance/commonmark.js';
+import { runRules as mdzRules, ARCHIVES as MDZ_ARCHIVES, archivePath as mdzFixture } from './conformance/mdzip.js';
+import { markdownLinks, resolveLink } from './formats/mdz.js';
+import { analyze as mdzAnalyze } from './formats/mdz.view.js';
 
 const L = new UniLexer();
 let failed = 0;
@@ -1018,7 +1021,7 @@ test('eml: MIME findings — encodings, Content-IDs, multipart/related', () => {
 });
 
 // a minimal zip writer for the zip tests: [{ name, data, method: 0|8,
-// descriptor, extra (a Buffer in both headers), flags (added), rawName (latin1 bytes) }]
+// descriptor, extra (a Buffer in both headers), flags (added), rawName (latin1 bytes), rawData (a Buffer) }]
 function makeZip(entries, comment = '') {
   const parts = [];
   const dir = [];
@@ -1026,7 +1029,7 @@ function makeZip(entries, comment = '') {
   for (const e of entries) {
     const name = e.rawName !== undefined ? Buffer.from(e.rawName, 'latin1') : Buffer.from(e.name, 'utf8');
     const extra = e.extra ?? Buffer.alloc(0);
-    const raw = Buffer.from(e.data ?? '', 'utf8');
+    const raw = e.rawData ?? Buffer.from(e.data ?? '', 'utf8');
     const method = e.method ?? 8;
     const body = method === 8 ? deflateRawSync(raw) : raw;
     const crc = crc32(raw);
@@ -1151,6 +1154,84 @@ test('zip: findings where zip readers disagree — names, overlaps, extras, zip6
   assert.ok(zipKinds(z64).includes('zip64-end-mismatch'));
 });
 
+// MDZip (.mdz): a zip of Markdown, checked by the spec's rules
+const mdzKinds = (buf) => {
+  const s = buf.toString('latin1');
+  assert.ok(tokenizeAs(s, 'mdz').lossless(), 'lossless');
+  return reportView(s, 'mdz').split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]).filter((k) => k.startsWith('mdz-'));
+};
+test('mdz: the MDZip spec\'s fixtures — every rule case, and its archives', () => {
+  const { ran, fails } = mdzRules();
+  assert.equal(ran, 136);
+  assert.deepEqual(fails, []);
+  for (const [f, want] of Object.entries(MDZ_ARCHIVES)) {
+    const s = readFileSync(mdzFixture(f), 'latin1');
+    const u = tokenizeAs(s, 'mdz');
+    assert.ok(u.lossless(), f);
+    const kinds = reportView(s, 'mdz').split('\n').filter((l) => /^ {2}offset/.test(l)).map((l) => l.trim().split(/\s+/)[2]).filter((k) => k.startsWith('mdz-') || k === 'size-mismatch');
+    assert.deepEqual(kinds.sort(), want.kinds, f);
+    assert.equal(mdzAnalyze(u).info.entry.entry, want.entry, f);
+  }
+  assert.equal(langOfFile('guide.MDZ'), 'mdz');
+});
+
+test('mdz: the sample — manifest, entry point, links resolved, documents searchable', () => {
+  const s = readFileSync('samples/sample.mdz', 'latin1');
+  assert.deepEqual(reportView(s, 'mdz').split('\n').filter((l) => /^ {2}offset|^mdzip|^ {2}(manifest|entry|entries|links)/.test(l)), [
+    '  offset      216  mdz-link-unresolved  "index.md: glossary.md (not-found)"',
+    '  entries: 6 (deflate 5, stored 1); directory records: 6',
+    'mdzip (spec 1.2.2):',
+    '  manifest: manifest.json, spec 1.2.2, title "Field guide to tapes"; mode: document',
+    '  entry point: "index.md" (manifest entryPoint)',
+    '  entries: 5 files (3 Markdown documents read), 1 directory',
+    '  links: 5 inside the archive, 1 URL, 1 outside the archive, 1 unresolved',
+  ]);
+  const r = spawnSync(process.execPath, ['tfind.js', 'folded', 'samples/sample.mdz'], { encoding: 'utf8' });
+  assert.match(r.stdout, /── index\.md \(Markdown, inflated\): line 7 ──/);
+});
+
+test('mdz: findings on entries, names, the manifest and links', () => {
+  const doc = (name, data = '# x\n', o = {}) => ({ name, data, ...o });
+  const man = (m) => doc('manifest.json', typeof m === 'string' ? m : JSON.stringify(m));
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md')])), []);
+  // names: NFC duplicates, a file that is also a directory, a case-only twin, not UTF-8, unflagged UTF-8, a bad path
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('café.md'), doc('cafe\u0301.md')])), ['mdz-duplicate-path']);
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('docs'), doc('docs/a.md')])), ['mdz-path-conflict']);
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('Index.md')])), ['mdz-case-collision']);
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('x', 'y', { rawName: 'caf\xe9.md' })])), ['mdz-name-not-utf8']);
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('x', 'y', { rawName: 'caf\xc3\xa9.txt' })])), ['mdz-utf8-flag-missing']);
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('a:b.md')])), ['mdz-path-invalid']);
+  // encryption flagged; a Markdown document that is not UTF-8
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md', '# x', { flags: 1 })])), ['mdz-zip-encrypted']);
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('b.md', '', { rawData: Buffer.from([0x23, 0xff]) })])), ['mdz-markdown-not-utf8']);
+  // the manifest: unreadable, a critical field wrong, a descriptive one ignored, a member twice, a cover not there
+  assert.deepEqual(mdzKinds(makeZip([man('{"title": "x",}'), doc('index.md')])), ['mdz-manifest-invalid']);
+  assert.deepEqual(mdzKinds(makeZip([man({ spec: { version: '2.0.0' } }), doc('index.md')])), ['mdz-version-unsupported']);
+  assert.deepEqual(mdzKinds(makeZip([man({ spec: { version: '0.9.0' } }), doc('index.md')])), ['mdz-version-older']);
+  assert.deepEqual(mdzKinds(makeZip([man({ mode: 'Project' }), doc('index.md')])), ['mdz-mode-unsupported']);
+  assert.deepEqual(mdzKinds(makeZip([man({ title: '' }), doc('index.md')])), ['mdz-manifest-field-ignored']);
+  assert.deepEqual(mdzKinds(makeZip([man('{"title": "a", "title": "b"}'), doc('index.md')])), ['mdz-manifest-duplicate-member']);
+  assert.deepEqual(mdzKinds(makeZip([man({ cover: 'images/c.png' }), doc('index.md')])), ['mdz-cover-missing']);
+  // the entry point: invalid, missing, unresolved — never a silent fallback
+  assert.deepEqual(mdzKinds(makeZip([man({ entryPoint: 'img.png' }), doc('index.md'), doc('img.png')])), ['mdz-entrypoint-invalid']);
+  assert.deepEqual(mdzKinds(makeZip([man({ entryPoint: 42 }), doc('index.md')])), ['mdz-entrypoint-invalid']);
+  assert.deepEqual(mdzKinds(makeZip([man({ entryPoint: 'start.md' }), doc('index.md')])), ['mdz-entrypoint-missing']);
+  assert.deepEqual(mdzKinds(makeZip([doc('a.md'), doc('b.md')])), ['mdz-entrypoint-unresolved']);
+  // links: inside, missing, through a directory, invalid
+  const links = '[a](b.md) [c](docs/) [d](/abs.md) [e](https://x.org) [f](../up.md) ![g](img/x.png)';
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md', links), doc('b.md'), doc('docs/c.md')])), ['mdz-link-unresolved', 'mdz-link-unresolved', 'mdz-link-unresolved']);
+  // limits: a ratio past 1000:1 for an entry past 1 MiB
+  assert.deepEqual(mdzKinds(makeZip([doc('index.md'), doc('zeros.bin', '\0'.repeat(3 * 2 ** 20))])), ['mdz-limit-exceeded']);
+});
+
+test('mdz: Markdown link destinations — inline, images, references, HTML, never in code', () => {
+  const t = 'See [a](a.md "t") and ![b](<my b.png>).\n[![c](c.png)](d.md) `[x](code.md)`\n\n```\n[no](fence.md)\n```\n[ref]: ../e.md\n<img src="f.svg"> <a href=\'g.md#h\'>g</a>\n[p](a\\(b\\).md) [q](x(y).md)\n';
+  const ls = markdownLinks(t);
+  assert.deepEqual(ls.map((l) => [l.href, l.embed]), [['a.md', false], ['my b.png', true], ['c.png', true], ['d.md', false], ['../e.md', false], ['f.svg', true], ['g.md#h', false], ['a(b).md', false], ['x(y).md', false]]);
+  for (const l of ls.filter((x) => !/[\\()]/.test(t.slice(x.at, x.at + x.href.length)) || x.href === 'x(y).md')) assert.equal(t.slice(l.at, l.at + l.href.length), l.href);
+  assert.deepEqual(resolveLink('docs/a.md', '../b.md#x?y', (p) => p === 'b.md'), { kind: 'internal', entry: 'b.md', fragment: 'x?y' });
+});
+
 test('zip: lossless on seeded random cuts, flips and inserted signatures', () => {
   const z = makeZip([{ name: 'a.txt', data: 'alpha', method: 0 }, { name: 'b/c.txt', data: 'beta\n'.repeat(9), descriptor: true }], 'c');
   let seed = 7;
@@ -1196,6 +1277,8 @@ async function sameByRange(buf, lang) {
 testAsync('zip read by range: the same tape, report and outline as read whole', async () => {
   zipCases.push(readFileSync('samples/sample.zip'));
   for (const buf of zipCases) await sameByRange(buf, 'zip');
+  // an mdz the same way: its documents and manifest read from the file
+  for (const f of ['samples/sample.mdz', ...Object.keys(MDZ_ARCHIVES).map(mdzFixture)]) await sameByRange(readFileSync(f), 'mdz');
   // the extents in a dump, and a run of unaccounted bytes past 1 MiB left in the file too
   const z = makeZip([{ name: 'a.txt', data: 'alpha'.repeat(50) }]);
   const stub = Buffer.concat([Buffer.alloc(1100000, 0x41), z]);

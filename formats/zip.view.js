@@ -62,13 +62,21 @@ function zipEntries(u, check = true) {
     const e = { at: p, name, flags, method: ZIP_METHODS[m] ?? `method ${m}`, csize: extent ? extent[1] - extent[0] : data.length, usize, check: 'skip' };
     if (check && !(flags & 1) && (m === 0 || m === 8) && extent) Object.assign(e, { check: 'pending', extent, crc, deflated: m === 8 });
     else if (check && !(flags & 1) && (m === 0 || m === 8)) {
+      // never inflated past the size the headers declare (a forged size
+      // hides a bomb): one byte more says it does not stop there
+      const known = usize > 0 && usize !== 0xFFFFFFFF;
       try {
-        const raw = m === 8 ? zlib.inflateRawSync(Buffer.from(data, 'latin1')) : Buffer.from(data, 'latin1');
+        const raw = m === 8 ? zlib.inflateRawSync(Buffer.from(data, 'latin1'), known ? { maxOutputLength: usize + 1 } : {}) : Buffer.from(data, 'latin1');
         if (crc32(raw) === crc) e.check = 'ok';
         else { e.check = 'bad'; e.problem = 'crc-mismatch'; }
-        if (usize === 0xFFFFFFFF || !usize) usize = raw.length;
+        if (known && raw.length !== usize && e.check === 'ok') e.sizeProblem = `${raw.length} bytes, declared ${usize}`;
+        if (!known) usize = raw.length;
         e.usize = usize;
-      } catch { e.check = 'bad'; e.problem = 'data-does-not-inflate'; }
+      } catch (x) {
+        e.check = 'bad';
+        if (x.code === 'ERR_BUFFER_TOO_LARGE') { e.problem = 'size-mismatch'; e.name += `: inflates past its declared ${usize} bytes`; }
+        else e.problem = 'data-does-not-inflate';
+      }
     }
     out.push(e);
   }
@@ -108,7 +116,15 @@ const crcOf = zlib.crc32 ?? ((b, c) => crc32Seeded(b, c));
 async function checkExtent(src, e) {
   let crc = 0;
   let size = 0;
-  const count = async (chunks) => { for await (const b of chunks) { crc = crcOf(b, crc); size += b.length; } };
+  // as the bytes read whole are: stopped one byte past a declared size
+  const known = e.deflated && e.usize > 0 && e.usize !== 0xFFFFFFFF;
+  const past = new Error('past its declared size');
+  const count = async (chunks) => {
+    for await (const b of chunks) {
+      if (known && size + b.length > e.usize) throw past;
+      crc = crcOf(b, crc); size += b.length;
+    }
+  };
   try {
     const data = Readable.from(src.stream(e.extent[0], e.extent[1]));
     if (e.deflated) await pipeline(data, zlib.createInflateRaw(), count);
@@ -116,7 +132,12 @@ async function checkExtent(src, e) {
     e.check = crc >>> 0 === e.crc ? 'ok' : 'bad';
     if (e.check === 'bad') e.problem = 'crc-mismatch';
     if (e.usize === 0xFFFFFFFF || !e.usize) e.usize = size;
-  } catch { e.check = 'bad'; e.problem = 'data-does-not-inflate'; }
+    else if (size !== e.usize && e.check === 'ok') e.sizeProblem = `${size} bytes, declared ${e.usize}`;
+  } catch (x) {
+    e.check = 'bad';
+    if (x === past) { e.problem = 'size-mismatch'; e.name += `: inflates past its declared ${e.usize} bytes`; }
+    else e.problem = 'data-does-not-inflate';
+  }
 }
 
 // --report: entries decompressed and their CRC-32 checked (a bad one is a
@@ -129,6 +150,7 @@ function report(u) {
 }
 function summary(u, entries) {
   const findings = entries.filter((e) => e.check === 'bad').map((e) => ({ kind: e.problem, char: e.name, offset: e.at }));
+  for (const e of entries) if (e.sizeProblem) findings.push({ kind: 'size-mismatch', char: `${e.name}: ${e.sizeProblem}`, offset: e.at });
   const methods = new Map();
   let csize = 0;
   let usize = 0;
@@ -149,4 +171,4 @@ function summary(u, entries) {
 }
 
 const view = { binary: true, init, line, report };
-export { view, zipEntries };
+export { view, zipEntries, cdRecord, zipName, ZIP_METHODS };

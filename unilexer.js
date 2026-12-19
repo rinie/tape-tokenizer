@@ -1632,7 +1632,7 @@ class UniLexer {
 Object.assign(UniLexer.prototype, { tokenizeQmd, tokenizeIcs, tokenizeEml, tokenizeMbox, tokenizeZip, tokenizeTar, tokenizePdf, tokenizeJpeg, tokenizeTiff, tokenizePng, _image });
 
 // ── language dispatch (shared by tdump / tfind / tfreq) ─────────────────────
-const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'mbox', 'zip', 'tar', 'pdf', 'jpeg', 'tiff', 'png'];
+const LANGS = ['js', 'xml', 'html', 'rust', 'sql', 'py', 'yaml', 'json5', 'qmd', 'ics', 'eml', 'mbox', 'zip', 'mdz', 'tar', 'pdf', 'jpeg', 'tiff', 'png'];
 const EXT_LANG = {
   '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js',
   '.xml': 'xml', '.svg': 'xml',
@@ -1648,6 +1648,7 @@ const EXT_LANG = {
   '.mbox': 'mbox', '.mbx': 'mbox',
   '.zip': 'zip', '.jar': 'zip', '.docx': 'zip', '.xlsx': 'zip', '.pptx': 'zip',
   '.odt': 'zip', '.ods': 'zip', '.odp': 'zip', '.epub': 'zip',
+  '.mdz': 'mdz',                                    // MDZip: a zip of Markdown (mdzip.org)
   '.tar': 'tar',
   '.pdf': 'pdf',
   '.jpg': 'jpeg', '.jpeg': 'jpeg', '.jpe': 'jpeg', '.jfif': 'jpeg',
@@ -1664,7 +1665,7 @@ function langOfPath(path) {
 
 // How to read a file of this language: binary formats as latin1 (one char
 // per byte, offsets are byte offsets), text as UTF-8.
-const BINARY = new Set(['zip', 'tar', 'pdf', 'jpeg', 'tiff', 'png']);
+const BINARY = new Set(['zip', 'mdz', 'tar', 'pdf', 'jpeg', 'tiff', 'png']);
 function sourceEncoding(lang) { return BINARY.has(lang) ? 'latin1' : 'utf8'; }
 
 // Tokenize src as one of LANGS (anything else: JS).
@@ -1683,6 +1684,7 @@ function tokenizeAs(src, lang) {
     case 'eml':   return u.tokenizeEml(src);
     case 'mbox':  return u.tokenizeMbox(src);
     case 'zip':   return u.tokenizeZip(src);
+    case 'mdz':   return u.tokenizeZip(src);            // a zip; formats/mdz.view.js adds the MDZip rules
     case 'tar':   return u.tokenizeTar(src);
     case 'pdf':   return u.tokenizePdf(src);
     case 'jpeg':  return u.tokenizeJpeg(src);
